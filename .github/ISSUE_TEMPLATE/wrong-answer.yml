@@ -1,0 +1,33 @@
+name: Wrong answer
+description: The decoder accepts what Sui refuses, refuses what Sui accepts, or reads a field wrongly.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: If it could let a wrong transaction through somewhere that matters, report it privately instead, as SECURITY.md says.
+  - type: textarea
+    id: bytes
+    attributes:
+      label: The transaction, in base64
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what says so
+      description: For example the official `bcs` crate, Mysten's SDK, or a node.
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened
+      description: The output of `sui-read`, or the call you made and what it returned.
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The output of `git rev-parse --short HEAD`.
