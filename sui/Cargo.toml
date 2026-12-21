@@ -1,11 +1,14 @@
 [package]
 name = "bcs-sui"
-version = "0.0.0"
-edition = "2021"
-license = "Apache-2.0"
-rust-version = "1.88"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 description = "Reads any field of a Sui transaction from its bytes, without copying them or using the heap."
+keywords = ["sui", "bcs", "transaction", "no-std", "zero-copy"]
+categories = ["cryptography::cryptocurrencies", "encoding", "no-std", "parser-implementations"]
 
 [dependencies]
-bcs-core = { path = "../core" }
+bcs-core.workspace = true
 blake2 = { version = "0.10", default-features = false }

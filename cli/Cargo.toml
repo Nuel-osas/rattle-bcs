@@ -1,12 +1,16 @@
 [package]
 name = "sui-read"
-version = "0.0.0"
-edition = "2021"
-license = "Apache-2.0"
-publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 description = "Shows what a Sui transaction does, from its bytes alone."
+keywords = ["sui", "bcs", "transaction", "cli"]
+categories = ["command-line-utilities", "cryptography::cryptocurrencies"]
+publish = false
 
 [dependencies]
-bcs-sui = { path = "../sui" }
+bcs-sui.workspace = true
 base64 = "0.22"
 bs58 = "0.5"

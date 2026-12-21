@@ -1,11 +1,15 @@
 [package]
 name = "bcs-schema"
-version = "0.0.0"
-edition = "2021"
-license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 description = "Compiles a serde-reflection registry, such as Sui's own type list, into the words that bcs-core runs."
+keywords = ["bcs", "sui", "serde-reflection", "schema"]
+categories = ["encoding"]
 
 [dependencies]
-bcs-core = { path = "../core" }
+bcs-core.workspace = true
 serde-reflection = "0.5.2"
 serde_yaml = "0.8"

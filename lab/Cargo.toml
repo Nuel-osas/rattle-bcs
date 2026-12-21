@@ -1,16 +1,17 @@
 [package]
 name = "bcs-lab"
-version = "0.0.0"
-edition = "2021"
-license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Compares bcs-core with the reference decoders on real and damaged Sui transactions."
 publish = false
 default-run = "bcs-lab"
-description = "Compares bcs-core with the reference decoders on real and damaged Sui transactions."
 
 [dependencies]
-bcs-core = { path = "../core" }
-bcs-schema = { path = "../schema" }
-bcs-sui = { path = "../sui" }
+bcs-core.workspace = true
+bcs-schema.workspace = true
+bcs-sui.workspace = true
 bcs = "0.1.6"
 serde = "1"
 serde_json = "1"
