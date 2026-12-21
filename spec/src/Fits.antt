@@ -1,0 +1,247 @@
+-- Whether a table of words describes a type. The schema compiler isn't trusted: its output is checked by this.
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from bcs.Engine use Atom, Op, any, atom_of, is, two_way, word, op_of, run, blob, str, vrun, vec as vec', opt, enum as enum', call, mark, key
+from bcs.Types use Alts, Ty, array, bool, both, end, enum, map, name, option, or, sized, text, u, unit, vec
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub bind : {A B : Type 0} → Option A → (A → Option B) → Option B
+bind none f = none
+bind (some a) f = f a
+
+abbrev pub when : {A : Type 0} → Bool → A → Option A
+when true a = some a
+when false a = none
+
+abbrev pub times : {A : Type 0} → ℕ → (A → Option A) → A → Option A
+times zero f a = some a
+times (suc n) f a = bind (f a) (times n f)
+
+-- ---- Fixed runs of bytes
+
+abbrev pub anys : ℕ → List Atom
+anys zero = []
+anys (suc n) = any ∷ anys n
+
+abbrev pub same : Atom → Atom → Bool
+same any any = true
+same two_way two_way = true
+same (is a) (is b) = eqb a b
+same _ _ = false
+
+abbrev pub same_all : List Atom → List Atom → Bool
+same_all [] [] = true
+same_all (a ∷ xs) (b ∷ bs) = same a b && same_all xs bs
+same_all _ _ = false
+
+-- Constrain one byte that is still free.
+abbrev pub put : ℕ → Atom → List Atom → Option (List Atom)
+put i a [] = none
+put zero a (any ∷ xs) = some (a ∷ xs)
+put zero a (_ ∷ xs) = none
+put (suc i) a (b ∷ xs) = bind (put i a xs) (λ r. some (b ∷ r))
+
+-- What a run's `count` checks from word `i` on say about its `n` bytes.
+abbrev pub spelled : List ℕ → (i count n : ℕ) → Option (List Atom)
+spelled T i zero n = some (anys n)
+spelled T i (suc k) n = bind (spelled T (suc i) k n) (put (word T i / 65536) (atom_of (word T i)))
+
+-- Take the first atoms off the others.
+abbrev pub strip : List Atom → List Atom → Option (List Atom)
+strip [] bs = some bs
+strip (a ∷ xs) [] = none
+strip (a ∷ xs) (b ∷ bs) = cond (same a b) (strip xs bs) none
+
+-- ---- Places in the table: at an instruction, or inside a run with some of its bytes read and some to come
+
+pub data Cursor : Type 0 where
+  at : ℕ → Cursor
+  inside : ℕ → List Atom → List Atom → Cursor
+
+abbrev pub is_op : Op → Op → Bool
+is_op run run = true
+is_op blob blob = true
+is_op str str = true
+is_op vrun vrun = true
+is_op vec' vec' = true
+is_op opt opt = true
+is_op enum' enum' = true
+is_op call call = true
+is_op mark mark = true
+is_op key key = true
+is_op _ _ = false
+
+mod _ (T : List ℕ) where
+  abbrev pub op_at : ℕ → Op
+  op_at pc = op_of (word T pc % 256)
+
+  abbrev pub arg_at : ℕ → ℕ
+  arg_at pc = word T pc / 256
+
+  -- A mark notes an offset and changes nothing else.
+  abbrev pub past : ℕ → ℕ
+  past pc = cond (is_op (op_at pc) mark) (pc + 1) pc
+
+  abbrev pub settle : ℕ → List Atom → List Atom → Option Cursor
+  settle pc done [] = some (at (past (suc pc + arg_at pc / 65536)))
+  settle pc done (a ∷ xs) = some (inside pc done (a ∷ xs))
+
+  abbrev pub load : ℕ → Option (List Atom)
+  load pc = cond (is_op (op_at pc) run) (spelled T (suc pc) (arg_at pc / 65536) (arg_at pc % 65536)) none
+
+  abbrev pub eat : List Atom → Cursor → Option Cursor
+  eat [] c = some c
+  eat (a ∷ xs) (at pc) = bind (load pc) (λ todo. bind (strip (a ∷ xs) todo) (settle pc (a ∷ xs)))
+  eat (a ∷ xs) (inside pc done todo) = bind (strip (a ∷ xs) todo) (settle pc (done ++ a ∷ xs))
+
+  abbrev pub returns : Option Cursor → Bool
+  returns (some (at pc)) = eqb (word T pc) 0
+  returns _ = false
+
+  -- The place of the value in a map's entry, after its key.
+  abbrev pub after_key : Option Cursor → Option Cursor
+  after_key (some (at pc)) = when (is_op (op_at pc) key) (at (past (pc + 1)))
+  after_key _ = none
+
+  abbrev pub block : (need : ℕ) → (Cursor → Option Cursor) → ℕ → Bool
+  block need body b = eqb (word T b / 65536) need && returns (body (at (suc b)))
+
+-- ---- What a type says before any input is seen. `N` answers for a name.
+
+-- How many containers are entered whatever the input holds.
+abbrev pub need_by : (ℕ → ℕ) → Ty → ℕ
+need_by N (array zero t) = 0
+need_by N (array (suc n) t) = need_by N t
+need_by N (both s t) = max (need_by N s) (need_by N t)
+need_by N (name i) = N i
+need_by N _ = 0
+
+-- At least so many bytes. A type with no values may claim any number.
+abbrev mutual
+  pub lower_by : (ℕ → ℕ) → Ty → ℕ
+  lower_by N bool = 1
+  lower_by N (u n) = n
+  lower_by N text = 1
+  lower_by N (sized n) = suc n
+  lower_by N (array n t) = n * lower_by N t
+  lower_by N (vec t) = 1
+  lower_by N (option t) = 1
+  lower_by N (map k v) = 1
+  lower_by N unit = 0
+  lower_by N (both s t) = lower_by N s + lower_by N t
+  lower_by N (enum ts) = suc (least_by N ts)
+  lower_by N (name i) = N i
+
+  pub least_by : (ℕ → ℕ) → Alts → ℕ
+  least_by N end = 4294967296
+  least_by N (or t ts) = min (lower_by N t) (least_by N ts)
+
+-- The bytes of a type whose size never changes.
+abbrev pub join : Option (List Atom) → Option (List Atom) → Option (List Atom)
+join (some xs) (some bs) = some (xs ++ bs)
+join _ _ = none
+
+abbrev pub copies : ℕ → Option (List Atom) → Option (List Atom)
+copies zero xs = some []
+copies (suc n) xs = join xs (copies n xs)
+
+abbrev pub atoms_by : (ℕ → Option (List Atom)) → Ty → Option (List Atom)
+atoms_by N bool = some (two_way ∷ [])
+atoms_by N (u n) = some (anys n)
+atoms_by N (sized n) = cond (ltb n 128) (some (is n ∷ anys n)) none
+atoms_by N (array n t) = copies n (atoms_by N t)
+atoms_by N unit = some []
+atoms_by N (both s t) = join (atoms_by N s) (atoms_by N t)
+atoms_by N (name i) = N i
+atoms_by N _ = none
+
+-- `names` says what each name stands for. A recursive one has a block of its own, and `calls` says where.
+mod _ (names : ℕ → Ty) (calls : ℕ → Option ℕ) where
+  abbrev pub need : ℕ → Ty → ℕ
+  need zero = need_by (λ _. 0)
+  need (suc g) = need_by (λ i. elim (calls i) [ none ↦ suc (need g (names i)) | some a ↦ 0 ])
+
+  abbrev pub lower : ℕ → Ty → ℕ
+  lower zero = lower_by (λ _. 0)
+  lower (suc g) = lower_by (λ i. elim (calls i) [ none ↦ lower g (names i) | some a ↦ 1 ])
+
+  abbrev pub atoms : ℕ → Ty → Option (List Atom)
+  atoms zero = atoms_by (λ _. none)
+  atoms (suc g) = atoms_by (λ i. elim (calls i) [ none ↦ atoms g (names i) | some a ↦ none ])
+
+abbrev pub try : Option (List Atom) → (Cursor → Option Cursor) → List ℕ → Cursor → Option Cursor
+try (some xs) other T c = eat T xs c
+try none other T c = other c
+
+mod _ (T : List ℕ) (names : ℕ → Ty) (calls : ℕ → Option ℕ) (g : ℕ) (N : ℕ → ℕ → Cursor → Option Cursor) where
+  -- `t`, `d` containers deep in its block, stands at a cursor; the answer is where it ends.
+  abbrev mutual
+    pub shape_by : Ty → ℕ → Cursor → Option Cursor
+    shape_by text d (at pc) = when (is_op (op_at T pc) str) (at (past T (pc + 1)))
+    shape_by (array n t) d c = times n (try (atoms names calls g t) (shape_by t d) T) c
+    shape_by (vec t) d (at pc) =
+      elim (op_at T pc) [
+        blob ↦ when (elim (atoms names calls g t) [ none ↦ false | some xs ↦ same_all xs (anys (arg_at T pc)) ]
+                 && eqb (word T (pc + 1)) (d + need names calls g t)) (at (past T (pc + 2)))
+      | vrun ↦ when (elim (atoms names calls g t) [ none ↦ false
+                 | some xs ↦ elim (spelled T (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536)) [ none ↦ false | some ys ↦ same_all xs ys ] ]
+                 && eqb (word T (pc + 1)) (d + need names calls g t)) (at (past T (pc + 2 + arg_at T pc / 65536)))
+      | vec' ↦ when (ltb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g t) && eqb (word T (pc + 3)) d
+                 && block T (need names calls g t) (try (atoms names calls g t) (shape_by t 0) T) (word T (pc + 1))) (at (past T (pc + 4)))
+      | _ ↦ none ]
+    shape_by (option t) d (at pc) =
+      when (is_op (op_at T pc) opt && eqb (word T (pc + 2)) d
+        && block T (need names calls g t) (try (atoms names calls g t) (shape_by t 0) T) (word T (pc + 1))) (at (past T (pc + 3)))
+    shape_by (map k v) d (at pc) =
+      when (is_op (op_at T pc) vec' && eqb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g k + lower names calls g v)
+        && eqb (word T (pc + 3)) d
+        && block T (max (need names calls g k) (need names calls g v))
+             (λ c. bind (after_key T (try (atoms names calls g k) (shape_by k 0) T c)) (try (atoms names calls g v) (shape_by v 0) T))
+             (word T (pc + 1))) (at (past T (pc + 4)))
+    shape_by (both s t) d c = bind (try (atoms names calls g s) (shape_by s d) T c) (try (atoms names calls g t) (shape_by t d) T)
+    shape_by (enum ts) d (at pc) =
+      when (is_op (op_at T pc) enum' && eqb (word T (pc + 1)) d && all_by ts (pc + 2) (arg_at T pc)) (at (past T (pc + 2 + arg_at T pc)))
+    shape_by (name i) d c = N i d c
+    shape_by _ d c = none
+
+    -- Each variant has a block, in order from word `i`, and there are `n`.
+    pub all_by : Alts → (i n : ℕ) → Bool
+    all_by end i zero = true
+    all_by end i (suc n) = false
+    all_by (or t ts) i zero = false
+    all_by (or t ts) i (suc n) =
+      block T (need names calls g t) (try (atoms names calls g t) (shape_by t 0) T) (word T i) && all_by ts (suc i) n
+
+mod _ (T : List ℕ) (names : ℕ → Ty) (calls : ℕ → Option ℕ) where
+  abbrev pub called : ℕ → ℕ → Cursor → Option Cursor
+  called a d (at pc) = when (is_op (op_at T pc) call && eqb (word T (pc + 1)) a && eqb (word T (pc + 2)) d) (at (past T (pc + 3)))
+  called a d _ = none
+
+  -- `g` bounds how deep names are written out in place.
+  abbrev pub shape : ℕ → Ty → ℕ → Cursor → Option Cursor
+  shape zero = shape_by T names calls zero (λ i d c. none)
+  shape (suc g) =
+    shape_by T names calls (suc g)
+      λ i d. elim (calls i) [ some a ↦ called a d | none ↦ try (atoms names calls g (names i)) (shape g (names i) (suc d)) T ]
+
+  abbrev pub fits : ℕ → Ty → ℕ → Cursor → Option Cursor
+  fits g t d = try (atoms names calls g t) (shape g t d) T
+
+  -- The block at `b` is that of the name `i`.
+  abbrev pub named : ℕ → ℕ → ℕ → Bool
+  named g i b = block T (suc (need names calls g (names i))) (fits g (names i) 1) b
+
+abbrev pub find : List (ℕ × ℕ) → ℕ → Option ℕ
+find [] i = none
+find (c ∷ cs) i = cond (eqb c.0 i) (some c.1) (find cs i)
+
+-- The whole table: a block for the root at 0, and one for each recursive name, none of them empty.
+mod _ (T : List ℕ) (names : ℕ → Ty) (calls : List (ℕ × ℕ)) (g : ℕ) where
+  abbrev pub each : List (ℕ × ℕ) → Bool
+  each [] = true
+  each (c ∷ cs) = named T names (find calls) g c.0 c.1 && leb 1 (lower names (find calls) g (names c.0)) && each cs
+
+  abbrev pub describes : Ty → Bool
+  describes t = block T (need names (find calls) g t) (fits T names (find calls) g t 0) 0 && each calls

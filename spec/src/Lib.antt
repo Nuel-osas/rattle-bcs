@@ -1,16 +1,29 @@
 -- BCS, the byte format of Sui transactions: what it is, and the proof that a value has exactly one encoding.
 --
 -- To know what is claimed, read `Ty` and `codec` in Types, `Codec` in Codec, `encode` in Uleb and `write` in Text,
--- and then the statements below. The proofs are the checker's business.
+-- and `step` in Engine, and then the statements below. The proofs are the checker's business.
+pub mod Bounds
 pub mod Codec
+pub mod Engine
 pub mod Examples
+pub mod Fits
+pub mod Right
+pub mod Skip
+pub mod Steps
 pub mod Sui
+pub mod SuiTable
 pub mod Text
 pub mod Types
 pub mod Uleb
 
 from Codec use Read
+from Engine use Ends, enter, is_nil
+from Fits use describes
 from Prim.Native.Nat use ℕ
+from Right use right
+from Skip use After, Bytes, rest_of
+from Sui use TransactionData, names
+from SuiTable use calls, words
 from Types use Ty, codec
 from std.Bool use Bool, false, true, true≢false
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -77,3 +90,18 @@ mod _ (names : ℕ → Ty) (depth : ℕ) (t : Ty) where
       yes_then none e h = absurd (true≢false (sym h))
       yes_then (some (v , [])) e h = (v , one_form bs v [] e ∙ append-nil (encode v))
       yes_then (some (v , b ∷ r)) e h = absurd (true≢false (sym h))
+
+-- 5. The engine of `core`, modelled in Engine, gives that same answer. For any table that the checker in Fits accepts
+-- for a type, and any input, the engine stops, and it says yes exactly when the spec does.
+pub engine_right : (table : List ℕ) (names : ℕ → Ty) (calls : List (ℕ × ℕ)) (fuel : ℕ) (t : Ty) → describes table names calls fuel t ≡ true
+    → (bs : List ℕ) → Bytes bs → Ends table (enter table 0 0 bs []) (accepts names 500 t bs)
+engine_right table names calls fuel t h bs y = right table names calls fuel t h bs y (accepts names 500 t bs) (answer (decode names 500 t bs))
+  where
+    answer : (d : Option (Value names 500 t × List ℕ)) → After (whole names 500 t d) (rest_of d) (λ r. whole names 500 t d ≡ is_nil r)
+    answer none = refl
+    answer (some (v , [])) = refl
+    answer (some (v , b ∷ r)) = refl
+
+-- 6. The table that `core` runs for a Sui transaction is such a table.
+pub sui_engine_right : (bs : List ℕ) → Bytes bs → Ends words (enter words 0 0 bs []) (accepts names 500 TransactionData bs)
+sui_engine_right = engine_right words names calls 60 TransactionData refl

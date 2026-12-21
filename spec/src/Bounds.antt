@@ -1,0 +1,252 @@
+-- What the checker computes about a type, `need`, `lower` and `atoms`, holds of its codec.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from bcs.Codec use Codec, Read, dep, empty, flag, little_enc, never, rep, such, uint
+from bcs.Engine use Atom, fresh, is, two_way, used
+from bcs.Fits use anys, atoms, atoms_by, bind, copies, join, least_by, lower, lower_by, need, need_by
+from bcs.Skip use Bytes, entries, none≢some, rest_of, skip, skip_all, skip_bytes, skip_dep, skip_flag, skip_rep, skip_sized, skip_uint, takes, takes_anys, takes_append
+from bcs.Types use Alts, Ty, array, bool, both, byte, codec, codec_by, end, enum, map, name, option, or, sized, text, u, unit, variant, vec, vec_of
+from bcs.Uleb use encode, len, tag
+from native.Bool use eqb, ltb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+bind_none : {A B : Type 0} (m : Option A) → Path (Option B) (bind m (λ _. none)) none
+bind_none none = refl
+bind_none (some a) = refl
+
+-- ---- `need`: with less depth than that, nothing is read
+
+mod _ (C : ℕ → Codec) (N : ℕ → ℕ) (D : ℕ) (H : (i : ℕ) → D < N i → (bs : List ℕ) → skip (C i) bs ≡ none) where
+  need_none : (t : Ty) → D < need_by N t → (bs : List ℕ) → skip (codec_by C t) bs ≡ none
+  need_none bool h bs = absurd omega
+  need_none (u n) h bs = absurd omega
+  need_none text h bs = absurd omega
+  need_none (sized n) h bs = absurd omega
+  need_none (array zero t) h bs = absurd omega
+  need_none (array (suc n) t) h bs = skip_rep (suc n) (codec_by C t) bs ∙ rw (need_none t h bs) refl
+  need_none (vec t) h bs = absurd omega
+  need_none (option t) h bs = absurd omega
+  need_none (map k v) h bs = absurd omega
+  need_none unit h bs = absurd omega
+  need_none (both s t) h bs = skip_dep (codec_by C s) (codec_by C t) bs ∙ either (ltb D (need_by N s)) refl (need_none s) (need_none t)
+    where
+      either : (b : Bool) → ltb D (need_by N s) ≡ b
+          → (D < need_by N s → (bs : List ℕ) → skip (codec_by C s) bs ≡ none)
+          → (D < need_by N t → (bs : List ℕ) → skip (codec_by C t) bs ≡ none)
+          → bind (skip (codec_by C s) bs) (skip (codec_by C t)) ≡ none
+      either true e f g = rw (f grind bs) refl
+      either false e f g =
+        let more : D < need_by N t = grind in
+        let all : skip (codec_by C t) ≡ (λ _. none) = fun_ext (g more) in
+        rw all (bind_none (skip (codec_by C s) bs))
+  need_none (enum ts) h bs = absurd omega
+  need_none (name i) h bs = H i h bs
+
+mod _ (names : ℕ → Ty) (calls : ℕ → Option ℕ) where
+  pub need_ok : (g D : ℕ) (t : Ty) → D < need names calls g t → (bs : List ℕ) → skip (codec names D t) bs ≡ none
+  need_ok zero zero t h bs = need_none (λ _. never) (λ _. 0) 0 (λ i g bs. refl) t h bs
+  need_ok zero (suc D) t h bs = need_none (λ i. codec names D (names i)) (λ _. 0) (suc D) (λ i g bs. absurd omega) t h bs
+  need_ok (suc g) zero t h bs = need_none (λ _. never) (λ i. elim (calls i) [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ]) 0 (λ i g bs. refl) t h bs
+  need_ok (suc g) (suc D) t h bs =
+    need_none (λ i. codec names D (names i)) (λ i. elim (calls i) [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ]) (suc D)
+      (λ i. named i (calls i) (need_ok g D (names i))) t h bs
+    where
+      named : (i : ℕ) (c : Option ℕ) → (D < need names calls g (names i) → (bs : List ℕ) → skip (codec names D (names i)) bs ≡ none)
+          → suc D < elim c [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ] → (bs : List ℕ) → skip (codec names D (names i)) bs ≡ none
+      named i none f h bs = f (omega h) bs
+      named i (some a) f h bs = absurd omega
+
+-- ---- `lower`: at least so many bytes are taken
+
+-- What is left is shorter by `n` or more.
+abbrev pub Less : ℕ → List ℕ → Option (List ℕ) → Type 0
+Less n bs none = Unit
+Less n bs (some r) = n + length r ≤ length bs
+
+less_bind : (n m : ℕ) (bs : List ℕ) (a : Option (List ℕ)) (f : List ℕ → Option (List ℕ)) → Less n bs a → ((r : List ℕ) → Less m r (f r))
+    → Less (n + m) bs (bind a f)
+less_bind n m bs none f h g = tt
+less_bind n m bs (some r) f h g = go (f r) (g r)
+  where
+    go : (c : Option (List ℕ)) → Less m r c → Less (n + m) bs c
+    go none k = tt
+    go (some s) k = omega (h , k)
+
+less_weak : (n m : ℕ) (bs : List ℕ) (a : Option (List ℕ)) → n ≤ m → Less m bs a → Less n bs a
+less_weak n m bs none h g = tt
+less_weak n m bs (some r) h g = omega (h , g)
+
+pub less_all : (n m : ℕ) (f : List ℕ → Option (List ℕ)) → ((r : List ℕ) → Less m r (f r)) → (bs : List ℕ) → Less (n * m) bs (skip_all n f bs)
+less_all zero m f h bs = omega
+less_all (suc n) m f h bs = let e : suc n * m ≡ m + n * m = grind in rw e (less_bind m (n * m) bs (f bs) (skip_all n f) (h bs) (less_all n m f h))
+
+pub less_entries : (n k v : ℕ) (K V : List ℕ → Option (List ℕ)) → ((r : List ℕ) → Less k r (K r)) → ((r : List ℕ) → Less v r (V r))
+    → (p : Option (List ℕ)) (bs : List ℕ) → Less (n * (k + v)) bs (entries K V n p bs)
+less_entries zero k v K V h g p bs = omega
+less_entries (suc n) k v K V h g p bs =
+  let e : suc n * (k + v) ≡ k + (v + n * (k + v)) = grind in
+  rw e (less_bind k (v + n * (k + v)) bs (K bs) _ (h bs) λ r. test (fresh p (used bs r)) r (less_bind v (n * (k + v)) r (V r) _ (g r) (less_entries n k v K V h g (some (used bs r)))))
+  where
+    test : (t : Bool) (r : List ℕ) {c : Option (List ℕ)} → Less (v + n * (k + v)) r c → Less (v + n * (k + v)) r (cond t c none)
+    test true r l = l
+    test false r l = tt
+
+-- It is enough to look at what the encoder writes.
+abbrev pub Long : ℕ → Codec → Type 0
+Long n A = (v : A.Val) → n ≤ length (A.enc v)
+
+pub less_enc : (n : ℕ) (A : Codec) → Long n A → (bs : List ℕ) → Less n bs (skip A bs)
+less_enc n A h bs = go (A.dec bs) (A.only bs)
+  where
+    go : (d : Option (A.Val × List ℕ)) → Read A.enc bs d → Less n bs (rest_of d)
+    go none q = tt
+    go (some (v , r)) q = let l : length (A.enc v ++ r) ≡ length (A.enc v) + length r = length-append (A.enc v) r in rw q (omega (l , h v))
+
+long_little : (n x : ℕ) → length (little_enc n x) ≡ n
+long_little zero x = refl
+long_little (suc n) x = ap (λ k. suc k) (long_little n (x / 256))
+
+long_uleb : (k n : ℕ) → 1 ≤ length (encode k n)
+long_uleb zero n = omega
+long_uleb (suc k) n = go (ltb n 128)
+  where
+    go : (t : Bool) → 1 ≤ length (cond t (n ∷ []) ((128 + n % 128) ∷ encode k (n / 128)))
+    go true = omega
+    go false = omega
+
+long_rep : (n m : ℕ) (A : Codec) → Long m A → Long (n * m) (rep n A)
+long_rep zero m A h v = omega
+long_rep (suc n) m A h (v , vs) =
+  let l : length (A.enc v ++ (rep n A).enc vs) ≡ length (A.enc v) + length ((rep n A).enc vs) = length-append (A.enc v) ((rep n A).enc vs) in
+  let e : suc n * m ≡ m + n * m = grind in
+  rw e (omega (l , h v , long_rep n m A h vs))
+
+long_dep : (n m : ℕ) (A : Codec) (B : A.Val → Codec) → Long n A → ((a : A.Val) → Long m (B a)) → Long (n + m) (dep A B)
+long_dep n m A B h g (a , b) =
+  let l : length (A.enc a ++ (B a).enc b) ≡ length (A.enc a) + length ((B a).enc b) = length-append (A.enc a) ((B a).enc b) in
+  omega (l , h a , g a b)
+
+long_vec : (A : Codec) → Long 1 (vec_of A)
+long_vec A = long_dep 1 0 len (λ n. rep n.0 A) (λ n. long_uleb 4 n.0) (λ n v. omega)
+
+long_sized : (n : ℕ) → Long (suc n) (such (vec_of byte) (λ v. eqb v.0.0 n))
+long_sized n (((m , p) , w) , q) =
+  let l : length (encode 4 m ++ (rep m byte).enc w) ≡ length (encode 4 m) + length ((rep m byte).enc w) = length-append (encode 4 m) ((rep m byte).enc w) in
+  let same : m ≡ n = grind in
+  let one : m * 1 ≤ length ((rep m byte).enc w) = long_rep m 1 byte (λ b. omega) w in
+  omega (l , same , one , long_uleb 4 m)
+
+mod _ (C : ℕ → Codec) (N : ℕ → ℕ) (H : (i : ℕ) → Long (N i) (C i)) where
+  mutual
+    long_by : (t : Ty) → Long (lower_by N t) (codec_by C t)
+    long_by bool = λ b. omega
+    long_by (u n) = λ v. omega (long_little n v.0)
+    long_by text = λ v. long_vec byte v.0
+    long_by (sized n) = long_sized n
+    long_by (array n t) = long_rep n (lower_by N t) (codec_by C t) (long_by t)
+    long_by (vec t) = long_vec (codec_by C t)
+    long_by (option t) = long_dep 1 0 flag (λ b. cond b (codec_by C t) empty) (λ b. omega) (λ b v. omega)
+    long_by (map k v) = λ m. long_vec (dep (codec_by C k) λ _. codec_by C v) m.0
+    long_by unit = λ v. omega
+    long_by (both s t) = long_dep (lower_by N s) (lower_by N t) (codec_by C s) (λ _. codec_by C t) (long_by s) (λ _. long_by t)
+    long_by (enum ts) = λ v. omega (long_dep 1 (least_by N ts) tag (λ i. variant C ts i.0) (λ i. long_uleb 4 i.0) (λ i. long_variant ts i.0) v)
+    long_by (name i) = H i
+
+    long_variant : (ts : Alts) (i : ℕ) → Long (least_by N ts) (variant C ts i)
+    long_variant end i = λ v. absurd v
+    long_variant (or t ts) zero = λ v. let h : lower_by N t ≤ length ((codec_by C t).enc v) = long_by t v in omega h
+    long_variant (or t ts) (suc i) = λ v. let h : least_by N ts ≤ length ((variant C ts i).enc v) = long_variant ts i v in omega h
+
+-- `f` is the fuel that the blocks of recursive names were checked with.
+mod _ (names : ℕ → Ty) (calls : ℕ → Option ℕ) (f : ℕ) (H : (i a : ℕ) → calls i ≡ some a → 1 ≤ lower names calls f (names i)) where
+  pub lower_ok : (D g : ℕ) (t : Ty) → Long (lower names calls g t) (codec names D t)
+  lower_ok zero zero t = long_by (λ _. never) (λ _. 0) (λ i v. absurd v) t
+  lower_ok zero (suc g) t = long_by (λ _. never) (λ i. elim (calls i) [ none ↦ lower names calls g (names i) | some a ↦ 1 ]) (λ i v. absurd v) t
+  lower_ok (suc D) zero t = long_by (λ i. codec names D (names i)) (λ _. 0) (λ i v. omega) t
+  lower_ok (suc D) (suc g) t =
+    long_by (λ i. codec names D (names i)) (λ i. elim (calls i) [ none ↦ lower names calls g (names i) | some a ↦ 1 ])
+      (λ i. named i (calls i) refl (lower_ok D g (names i)) (lower_ok D f (names i))) t
+    where
+      named : (i : ℕ) (c : Option ℕ) → calls i ≡ c → Long (lower names calls g (names i)) (codec names D (names i))
+          → Long (lower names calls f (names i)) (codec names D (names i))
+          → Long (elim c [ none ↦ lower names calls g (names i) | some a ↦ 1 ]) (codec names D (names i))
+      named i none e h k = h
+      named i (some a) e h k = λ v. omega (H i a e , k v)
+
+-- ---- `atoms`: the bytes of a type of fixed size
+
+abbrev pub Acts : Codec → List Atom → Type 0
+Acts A xs = (bs : List ℕ) → Bytes bs → skip A bs ≡ takes xs bs
+
+abbrev atoms_or : Option (List Atom) → List Atom
+atoms_or none = []
+atoms_or (some xs) = xs
+
+-- What holds of the atoms that were found.
+acts_same : (A : Codec) (xs ys : List Atom) → Acts A xs → some xs ≡ some ys → Acts A ys
+acts_same A xs ys h e bs k = let same : xs ≡ ys = ap atoms_or e in rw (← same) (h bs k)
+
+abbrev pub Found : Codec → Option (List Atom) → Type 0
+Found A m = (xs : List Atom) → m ≡ some xs → Acts A xs
+
+acts_dep : (A B : Codec) (xs ys : List Atom) → Acts A xs → Acts B ys → Acts (dep A λ _. B) (xs ++ ys)
+acts_dep A B xs ys h g bs k = skip_dep A B bs ∙ go (skip A bs) (skip_bytes A bs k) ∙ rw (h bs k) (sym (takes_append xs ys bs))
+  where
+    go : (d : Option (List ℕ)) → ((r : List ℕ) → d ≡ some r → Bytes r) → bind d (skip B) ≡ bind d (takes ys)
+    go none q = refl
+    go (some r) q = g r (q r refl)
+
+found_join : (A B : Codec) (a b : Option (List Atom)) → Found A a → Found B b → Found (dep A λ _. B) (join a b)
+found_join A B none b h g zs e = absurd (none≢some e)
+found_join A B (some xs) none h g zs e = absurd (none≢some e)
+found_join A B (some xs) (some ys) h g zs e = acts_same (dep A λ _. B) (xs ++ ys) zs (acts_dep A B xs ys (h xs refl) (g ys refl)) e
+
+pub found_rep : (n : ℕ) (A : Codec) (a : Option (List Atom)) → (0 < n → Found A a) → Found (rep n A) (copies n a)
+found_rep zero A a h zs e = acts_same empty [] zs (λ bs k. refl) e
+found_rep (suc n) A a h zs e = found_join A (rep n A) a (copies n a) (h omega) (found_rep n A a (λ l. h omega)) zs e
+
+mod _ (C : ℕ → Codec) (F : ℕ → Option (List Atom)) (N : ℕ → ℕ) (D : ℕ) (H : (i : ℕ) → N i ≤ D → Found (C i) (F i)) where
+  atoms_by_ok : (t : Ty) → need_by N t ≤ D → Found (codec_by C t) (atoms_by F t)
+  atoms_by_ok bool h xs e = acts_same flag (two_way ∷ []) xs (λ bs k. skip_flag bs) e
+  atoms_by_ok (u n) h xs e = acts_same (uint n) (anys n) xs (λ bs k. skip_uint n bs k ∙ sym (takes_anys n bs)) e
+  atoms_by_ok text h xs e = absurd (none≢some e)
+  atoms_by_ok (sized n) h xs e = go (ltb n 128) refl e
+    where
+      go : (t : Bool) → ltb n 128 ≡ t → cond t (some (is n ∷ anys n)) none ≡ some xs → Acts (codec_by C (sized n)) xs
+      go true l e = acts_same (codec_by C (sized n)) (is n ∷ anys n) xs (skip_sized n grind) e
+      go false l e = absurd (none≢some e)
+  atoms_by_ok (array zero t) h xs e = found_rep 0 (codec_by C t) (atoms_by F t) (λ l. absurd omega) xs e
+  atoms_by_ok (array (suc n) t) h xs e = found_rep (suc n) (codec_by C t) (atoms_by F t) (λ l. atoms_by_ok t h) xs e
+  atoms_by_ok (vec t) h xs e = absurd (none≢some e)
+  atoms_by_ok (option t) h xs e = absurd (none≢some e)
+  atoms_by_ok (map k v) h xs e = absurd (none≢some e)
+  atoms_by_ok unit h xs e = acts_same empty [] xs (λ bs k. refl) e
+  atoms_by_ok (both s t) h xs e =
+    found_join (codec_by C s) (codec_by C t) (atoms_by F s) (atoms_by F t) (atoms_by_ok s (omega h)) (atoms_by_ok t (omega h)) xs e
+  atoms_by_ok (enum ts) h xs e = absurd (none≢some e)
+  atoms_by_ok (name i) h xs e = H i h xs e
+
+mod _ (names : ℕ → Ty) (calls : ℕ → Option ℕ) where
+  pub atoms_ok : (g D : ℕ) (t : Ty) → need names calls g t ≤ D → Found (codec names D t) (atoms names calls g t)
+  atoms_ok zero zero t h = atoms_by_ok (λ _. never) (λ _. none) (λ _. 0) 0 (λ i l xs e. absurd (none≢some e)) t h
+  atoms_ok zero (suc D) t h = atoms_by_ok (λ i. codec names D (names i)) (λ _. none) (λ _. 0) (suc D) (λ i l xs e. absurd (none≢some e)) t h
+  atoms_ok (suc g) zero t h =
+    atoms_by_ok (λ _. never) (λ i. elim (calls i) [ none ↦ atoms names calls g (names i) | some a ↦ none ])
+      (λ i. elim (calls i) [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ]) 0 (λ i. named i (calls i)) t h
+    where
+      named : (i : ℕ) (c : Option ℕ) → elim c [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ] ≤ 0
+          → Found never (elim c [ none ↦ atoms names calls g (names i) | some a ↦ none ])
+      named i none l xs e = absurd omega
+      named i (some a) l xs e = absurd (none≢some e)
+  atoms_ok (suc g) (suc D) t h =
+    atoms_by_ok (λ i. codec names D (names i)) (λ i. elim (calls i) [ none ↦ atoms names calls g (names i) | some a ↦ none ])
+      (λ i. elim (calls i) [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ]) (suc D) (λ i. named i (calls i) (atoms_ok g D (names i))) t h
+    where
+      named : (i : ℕ) (c : Option ℕ) → (need names calls g (names i) ≤ D → Found (codec names D (names i)) (atoms names calls g (names i)))
+          → elim c [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ] ≤ suc D
+          → Found (codec names D (names i)) (elim c [ none ↦ atoms names calls g (names i) | some a ↦ none ])
+      named i none k l xs e = k (omega l) xs e
+      named i (some a) k l xs e = absurd (none≢some e)

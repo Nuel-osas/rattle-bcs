@@ -1,0 +1,365 @@
+-- A table that the checker accepts makes the engine answer exactly as the spec does, on every input.
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from bcs.Bounds use Found, Long, atoms_ok, less_enc, lower_ok, need_ok
+from bcs.Codec use Codec, dep, never
+from bcs.Engine use Atom, Ends, Op, blob, call, enter, enum as enum', is_nil, opt, stop, str, vec as vec', vrun, word
+from bcs.Fits use Cursor, after_key, all_by, anys, arg_at, at, atoms, bind, block, called, describes, each, find, fits, inside, is_op, lower, named, need, need_by, op_at, past, same_all, shape, shape_by, spelled, times, try, when
+from bcs.Skip use After, Bytes, after_bind, after_map, entries, none≢some, opted, sized_by, skip, skip_all, skip_dep, skip_enum, skip_map, skip_option, skip_rep, skip_text, skip_vec, tagged
+from bcs.Steps use Enters, Reads, atoms_same, block_enters, both_true, eat_reads, is_op_same, reads_blob, reads_call, reads_enum, reads_map, reads_opt, reads_str, reads_vec, reads_vrun, same_some, when_true
+from bcs.Text use utf8
+from bcs.Types use Alts, Ty, array, bool, both, codec, codec_by, end, enum, map, name, option, or, sized, text, u, unit, variant, vec
+from bcs.Uleb use len, tag
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ (T : List ℕ) where
+  -- Two readers that agree on bytes are as good as one another.
+  reads_same : (f g : List ℕ → Option (List ℕ)) → ((bs : List ℕ) → Bytes bs → f bs ≡ g bs) → (e : ℕ) (c d : Cursor) → Reads T f e c d → Reads T g e c d
+  reads_same f g h e c d r K b bs y q = r K b bs y (rw (h bs y) q)
+
+  reads_then : (A B : Codec) (e : ℕ) (c d d' : Cursor) → Reads T (skip A) e c d → Reads T (skip B) e d d' → Reads T (skip (dep A λ _. B)) e c d'
+  reads_then A B e c d d' f g K b bs y q =
+    f K b bs y (after_map b (skip A bs) _ _ (λ r k z. g K b r z k) (after_bind b (skip A bs) (skip B) _ (rw skip_dep at q)))
+
+  reads_times : (A : Codec) (e : ℕ) (g : Cursor → Option Cursor) → (n : ℕ) → (0 < n → (c d : Cursor) → g c ≡ some d → Reads T (skip A) e c d)
+      → (c d : Cursor) → times n g c ≡ some d → Reads T (skip_all n (skip A)) e c d
+  reads_times A e g zero h c d t = λ K b bs y q. rw (← same_some t) at (q y)
+  reads_times A e g (suc n) h c d t = step (g c) refl t (reads_times A e g n (λ l. h omega))
+    where
+      step : (m : Option Cursor) → g c ≡ m → bind m (times n g) ≡ some d
+          → ((c d : Cursor) → times n g c ≡ some d → Reads T (skip_all n (skip A)) e c d) → Reads T (skip_all (suc n) (skip A)) e c d
+      step none a t next = absurd (none≢some t)
+      step (some c1) a t next = λ K b bs y q.
+        h omega c c1 a K b bs y (after_map b (skip A bs) _ _ (λ r k z. next c1 d t K b r z k) (after_bind b (skip A bs) _ _ q))
+
+  -- One level of names: `C` and `N'` are what the names stand for, to the spec and to the checker.
+  mod _ (names : ℕ → Ty) (calls : ℕ → Option ℕ) (g₀ : ℕ) (N : ℕ → ℕ → Cursor → Option Cursor) (C : ℕ → Codec) (needs : ℕ → ℕ) (D : ℕ)
+      (same_need : (t : Ty) → need names calls g₀ t ≡ need_by needs t)
+      (none_past : (t : Ty) → D < need names calls g₀ t → (bs : List ℕ) → skip (codec_by C t) bs ≡ none)
+      (long : (t : Ty) → Long (lower names calls g₀ t) (codec_by C t))
+      (fixed : (t : Ty) → need names calls g₀ t ≤ D → Found (codec_by C t) (atoms names calls g₀ t))
+      (name_ok : (i d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + D ≡ 500 → needs i ≤ D → N i d c ≡ some c' → Reads T (skip (C i)) e c c') where
+    -- What there is to show about a type.
+    abbrev Good : Ty → Type 0
+    Good t = (d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + D ≡ 500 → need names calls g₀ t ≤ D
+        → shape_by T names calls g₀ N t d c ≡ some c' → Reads T (skip (codec_by C t)) e c c'
+
+    whole : (t : Ty) → Good t → (d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + D ≡ 500 → need names calls g₀ t ≤ D
+        → try (atoms names calls g₀ t) (shape_by T names calls g₀ N t d) T c ≡ some c' → Reads T (skip (codec_by C t)) e c c'
+    whole t h d c c' e s l q = go (atoms names calls g₀ t) refl q
+      where
+        go : (m : Option (List Atom)) → atoms names calls g₀ t ≡ m → try m (shape_by T names calls g₀ N t d) T c ≡ some c' → Reads T (skip (codec_by C t)) e c c'
+        go none a q = h d c c' e s l q
+        go (some xs) a q = eat_reads T (skip (codec_by C t)) xs (fixed t l xs a) e c c' q
+
+    in_block : (t : Ty) → Good t → (b e : ℕ) → e + D ≡ 500
+        → block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) b ≡ true → Enters T b (skip (codec_by C t)) e
+    in_block t h b e s q =
+      block_enters T (need names calls g₀ t) b e (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (skip (codec_by C t)) q
+        (λ room d k. whole t h 0 (at (suc b)) d e (omega s) (omega (room , s)) k)
+        (λ far. none_past t (omega (far , s)))
+
+    abbrev AllGood : Alts → Type 0
+    AllGood ts = (i n e : ℕ) → e + D ≡ 500 → all_by T names calls g₀ N ts i n ≡ true
+        → ((k : ℕ) → k < n → Enters T (word T (i + k)) (skip (variant C ts k)) e) × ((k : ℕ) → n ≤ k → (bs : List ℕ) → skip (variant C ts k) bs ≡ none)
+
+    vec_ok : (t : Ty) → Good t → Good (vec t)
+    vec_ok t h d (inside pc done todo) c' e s l q = absurd (none≢some q)
+    vec_ok t h d (at pc) c' e s l q =
+      reads_same (λ bs. sized_by (len.dec bs) (λ n. skip_all n (skip (codec_by C t)))) (skip (codec_by C (vec t)))
+        (λ bs y. sym (skip_vec (codec_by C t) bs)) e (at pc) c' (by_op (op_at T pc) refl q)
+      where
+        A : Codec
+        A = codec_by C t
+        far_ok : word T (pc + 1) ≡ d + need names calls g₀ t → 500 < e + word T (pc + 1) → (bs : List ℕ) → skip A bs ≡ none
+        far_ok w far = none_past t (omega (w , far , s))
+        blob_ok : op_at T pc ≡ blob → (m : Option (List Atom)) → atoms names calls g₀ t ≡ m
+            → when (elim m [ none ↦ false | some xs ↦ same_all xs (anys (arg_at T pc)) ] && eqb (word T (pc + 1)) (d + need names calls g₀ t)) (at (past T (pc + 2))) ≡ some c'
+            → Reads T (λ bs. sized_by (len.dec bs) (λ n. skip_all n (skip A))) e (at pc) c'
+        blob_ok o none a q = absurd (none≢some q)
+        blob_ok o (some xs) a q =
+          let p : ((same_all xs (anys (arg_at T pc)) && eqb (word T (pc + 1)) (d + need names calls g₀ t)) ≡ true) × (at (past T (pc + 2)) ≡ c') = when_true _ _ _ q in
+          let b : (same_all xs (anys (arg_at T pc)) ≡ true) × (eqb (word T (pc + 1)) (d + need names calls g₀ t) ≡ true) = both_true _ _ p.0 in
+          let w : word T (pc + 1) ≡ d + need names calls g₀ t = grind in
+          let same : xs ≡ anys (arg_at T pc) = atoms_same T xs (anys (arg_at T pc)) b.0 in
+          rw (← p.1) (reads_blob T pc e A o (far_ok w) (λ near. fixed t (omega (w , near , s)) (anys (arg_at T pc)) (a ∙ ap some same)))
+        vrun_ok : op_at T pc ≡ vrun → (m k : Option (List Atom)) → atoms names calls g₀ t ≡ m
+            → spelled T (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536) ≡ k
+            → when (elim m [ none ↦ false | some xs ↦ elim k [ none ↦ false | some ys ↦ same_all xs ys ] ] && eqb (word T (pc + 1)) (d + need names calls g₀ t))
+                (at (past T (pc + 2 + arg_at T pc / 65536))) ≡ some c'
+            → Reads T (λ bs. sized_by (len.dec bs) (λ n. skip_all n (skip A))) e (at pc) c'
+        vrun_ok o none k a z q = absurd (none≢some q)
+        vrun_ok o (some xs) none a z q = absurd (none≢some q)
+        vrun_ok o (some xs) (some ys) a z q =
+          let p : ((same_all xs ys && eqb (word T (pc + 1)) (d + need names calls g₀ t)) ≡ true) × (at (past T (pc + 2 + arg_at T pc / 65536)) ≡ c') = when_true _ _ _ q in
+          let b : (same_all xs ys ≡ true) × (eqb (word T (pc + 1)) (d + need names calls g₀ t) ≡ true) = both_true _ _ p.0 in
+          let w : word T (pc + 1) ≡ d + need names calls g₀ t = grind in
+          let same : xs ≡ ys = atoms_same T xs ys b.0 in
+          rw (← p.1) (reads_vrun T pc e A ys o z (far_ok w) (λ near. fixed t (omega (w , near , s)) ys (a ∙ ap some same)))
+        list_ok : op_at T pc ≡ vec'
+            → when (ltb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ t) && eqb (word T (pc + 3)) d
+                 && block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T (pc + 1))) (at (past T (pc + 4))) ≡ some c'
+            → Reads T (λ bs. sized_by (len.dec bs) (λ n. skip_all n (skip A))) e (at pc) c'
+        list_ok o q =
+          let p : ((ltb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ t) && eqb (word T (pc + 3)) d
+                 && block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T (pc + 1))) ≡ true) × (at (past T (pc + 4)) ≡ c') = when_true _ _ _ q in
+          let b : ((ltb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ t) && eqb (word T (pc + 3)) d) ≡ true)
+                 × (block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T (pc + 1)) ≡ true) = both_true _ _ p.0 in
+          let b2 : ((ltb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ t)) ≡ true) × (eqb (word T (pc + 3)) d ≡ true) = both_true _ _ b.0 in
+          let b3 : (ltb (arg_at T pc) 2 ≡ true) × (leb (word T (pc + 2)) (lower names calls g₀ t) ≡ true) = both_true _ _ b2.0 in
+          let w : word T (pc + 3) ≡ d = grind in
+          rw (← p.1) (reads_vec T pc e (lower names calls g₀ t) A o grind (less_enc (lower names calls g₀ t) A (long t))
+            (in_block t h (word T (pc + 1)) (e + word T (pc + 3)) (omega (w , s)) b.1))
+        by_op : (o : Op) → op_at T pc ≡ o
+            → elim o [
+                blob ↦ when (elim (atoms names calls g₀ t) [ none ↦ false | some xs ↦ same_all xs (anys (arg_at T pc)) ]
+                         && eqb (word T (pc + 1)) (d + need names calls g₀ t)) (at (past T (pc + 2)))
+              | vrun ↦ when (elim (atoms names calls g₀ t) [ none ↦ false
+                         | some xs ↦ elim (spelled T (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536)) [ none ↦ false | some ys ↦ same_all xs ys ] ]
+                         && eqb (word T (pc + 1)) (d + need names calls g₀ t)) (at (past T (pc + 2 + arg_at T pc / 65536)))
+              | vec' ↦ when (ltb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ t) && eqb (word T (pc + 3)) d
+                         && block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T (pc + 1))) (at (past T (pc + 4)))
+              | _ ↦ none ] ≡ some c'
+            → Reads T (λ bs. sized_by (len.dec bs) (λ n. skip_all n (skip A))) e (at pc) c'
+        by_op blob o q = blob_ok o (atoms names calls g₀ t) refl q
+        by_op vrun o q = vrun_ok o (atoms names calls g₀ t) (spelled T (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536)) refl refl q
+        by_op vec' o q = list_ok o q
+        by_op _ o q = absurd (none≢some q)
+
+    option_ok : (t : Ty) → Good t → Good (option t)
+    option_ok t h d (inside pc done todo) c' e s l q = absurd (none≢some q)
+    option_ok t h d (at pc) c' e s l q =
+      let p : ((is_op (op_at T pc) opt && eqb (word T (pc + 2)) d
+                 && block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T (pc + 1))) ≡ true) × (at (past T (pc + 3)) ≡ c') = when_true _ _ _ q in
+      let b : ((is_op (op_at T pc) opt && eqb (word T (pc + 2)) d) ≡ true)
+                 × (block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T (pc + 1)) ≡ true) = both_true _ _ p.0 in
+      let b2 : (is_op (op_at T pc) opt ≡ true) × (eqb (word T (pc + 2)) d ≡ true) = both_true _ _ b.0 in
+      let w : word T (pc + 2) ≡ d = grind in
+      rw (← p.1) (reads_same (opted (skip (codec_by C t))) (skip (codec_by C (option t))) (λ bs y. sym (skip_option (codec_by C t) bs)) e (at pc) (at (past T (pc + 3)))
+        (reads_opt T pc e (skip (codec_by C t)) (is_op_same _ _ b2.0) (in_block t h (word T (pc + 1)) (e + word T (pc + 2)) (omega (w , s)) b.1)))
+
+    map_ok : (k v : Ty) → Good k → Good v → Good (map k v)
+    map_ok k v h g d (inside pc done todo) c' e s l q = absurd (none≢some q)
+    map_ok k v h g d (at pc) c' e s l q =
+      let p : ((is_op (op_at T pc) vec' && eqb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ k + lower names calls g₀ v)
+                 && eqb (word T (pc + 3)) d && block T (max nk nv) (λ c. bind (after_key T (gk c)) gv) (word T (pc + 1))) ≡ true) × (at (past T (pc + 4)) ≡ c') = when_true _ _ _ q in
+      let b : ((is_op (op_at T pc) vec' && eqb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ k + lower names calls g₀ v)
+                 && eqb (word T (pc + 3)) d) ≡ true) × (block T (max nk nv) (λ c. bind (after_key T (gk c)) gv) (word T (pc + 1)) ≡ true) = both_true _ _ p.0 in
+      let b2 : ((is_op (op_at T pc) vec' && eqb (arg_at T pc) 2 && leb (word T (pc + 2)) (lower names calls g₀ k + lower names calls g₀ v)) ≡ true)
+                 × (eqb (word T (pc + 3)) d ≡ true) = both_true _ _ b.0 in
+      let b3 : ((is_op (op_at T pc) vec' && eqb (arg_at T pc) 2) ≡ true) × (leb (word T (pc + 2)) (lower names calls g₀ k + lower names calls g₀ v) ≡ true) = both_true _ _ b2.0 in
+      let b4 : (is_op (op_at T pc) vec' ≡ true) × (eqb (arg_at T pc) 2 ≡ true) = both_true _ _ b3.0 in
+      let w : word T (pc + 3) ≡ d = grind in
+      rw (← p.1) (reads_same (λ bs. sized_by (len.dec bs) (λ n. entries (skip Kc) (skip Vc) n none)) (skip (codec_by C (map k v)))
+        (λ bs y. sym (skip_map Kc Vc bs)) e (at pc) (at (past T (pc + 4)))
+        (reads_map T pc e (lower names calls g₀ k) (lower names calls g₀ v) (max nk nv) Kc Vc gk gv (is_op_same _ _ b4.0) grind
+          (less_enc (lower names calls g₀ k) Kc (long k)) (less_enc (lower names calls g₀ v) Vc (long v)) b.1
+          (λ room c z. whole k h 0 (at (suc (word T (pc + 1)))) c (e + word T (pc + 3)) (omega (w , s)) (omega (w , s , room)) z)
+          (λ room c c1 z. whole v g 0 c c1 (e + word T (pc + 3)) (omega (w , s)) (omega (w , s , room)) z)
+          (λ far. neither (omega (w , s , far)))))
+      where
+        Kc : Codec
+        Kc = codec_by C k
+        Vc : Codec
+        Vc = codec_by C v
+        nk : ℕ
+        nk = need names calls g₀ k
+        nv : ℕ
+        nv = need names calls g₀ v
+        gk : Cursor → Option Cursor
+        gk = try (atoms names calls g₀ k) (shape_by T names calls g₀ N k 0) T
+        gv : Cursor → Option Cursor
+        gv = try (atoms names calls g₀ v) (shape_by T names calls g₀ N v 0) T
+        neither : D < max nk nv → (bs : List ℕ) → bind (skip Kc bs) (skip Vc) ≡ none
+        neither far bs = by_key (ltb D nk) refl (skip Kc bs) refl
+          where
+            by_key : (t : Bool) → ltb D nk ≡ t → (m : Option (List ℕ)) → skip Kc bs ≡ m → bind m (skip Vc) ≡ none
+            by_key t f none z = refl
+            by_key true f (some r) z = absurd (none≢some (sym (none_past k grind bs) ∙ z))
+            by_key false f (some r) z = none_past v (let a : nk ≤ D = grind in omega (far , a)) r
+
+    enum_ok : (ts : Alts) → AllGood ts → Good (enum ts)
+    enum_ok ts h d (inside pc done todo) c' e s l q = absurd (none≢some q)
+    enum_ok ts h d (at pc) c' e s l q =
+      let p : ((is_op (op_at T pc) enum' && eqb (word T (pc + 1)) d && all_by T names calls g₀ N ts (pc + 2) (arg_at T pc)) ≡ true)
+                 × (at (past T (pc + 2 + arg_at T pc)) ≡ c') = when_true _ _ _ q in
+      let b : ((is_op (op_at T pc) enum' && eqb (word T (pc + 1)) d) ≡ true) × (all_by T names calls g₀ N ts (pc + 2) (arg_at T pc) ≡ true) = both_true _ _ p.0 in
+      let b2 : (is_op (op_at T pc) enum' ≡ true) × (eqb (word T (pc + 1)) d ≡ true) = both_true _ _ b.0 in
+      let w : word T (pc + 1) ≡ d = grind in
+      let v : ((k : ℕ) → k < arg_at T pc → Enters T (word T (pc + 2 + k)) (skip (variant C ts k)) (e + word T (pc + 1)))
+                 × ((k : ℕ) → arg_at T pc ≤ k → (bs : List ℕ) → skip (variant C ts k) bs ≡ none) = h (pc + 2) (arg_at T pc) (e + word T (pc + 1)) (omega (w , s)) b.1 in
+      rw (← p.1) (reads_same (λ bs. tagged (tag.dec bs) (λ i. skip (variant C ts i))) (skip (codec_by C (enum ts))) (λ bs y. sym (skip_enum (variant C ts) bs))
+        e (at pc) (at (past T (pc + 2 + arg_at T pc))) (reads_enum T pc e (variant C ts) (is_op_same _ _ b2.0) v.0 v.1))
+
+    text_ok : Good text
+    text_ok d (inside pc done todo) c' e s l q = absurd (none≢some q)
+    text_ok d (at pc) c' e s l q =
+      let p : (is_op (op_at T pc) str ≡ true) × (at (past T (pc + 1)) ≡ c') = when_true _ _ _ q in
+      rw (← p.1) (reads_same _ (skip (codec_by C text)) (λ bs y. sym (skip_text utf8 bs y)) e (at pc) (at (past T (pc + 1))) (reads_str T pc e (is_op_same _ _ p.0)))
+
+    both_ok : (a t : Ty) → Good a → Good t → Good (both a t)
+    both_ok a t h g d c c' e s l q = go (try (atoms names calls g₀ a) (shape_by T names calls g₀ N a d) T c) refl q
+      where
+        go : (m : Option Cursor) → try (atoms names calls g₀ a) (shape_by T names calls g₀ N a d) T c ≡ m
+            → bind m (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t d) T) ≡ some c' → Reads T (skip (codec_by C (both a t))) e c c'
+        go none z q = absurd (none≢some q)
+        go (some c1) z q =
+          let big : max (need_by needs a) (need_by needs t) ≤ D = rw same_need at l in
+          reads_then (codec_by C a) (codec_by C t) e c c1 c'
+            (whole a h d c c1 e s (rw same_need (omega big)) z) (whole t g d c1 c' e s (rw same_need (omega big)) q)
+
+    array_ok : (n : ℕ) (t : Ty) → Good t → Good (array n t)
+    array_ok n t h d c c' e s l q =
+      reads_same (skip_all n (skip (codec_by C t))) (skip (codec_by C (array n t))) (λ bs y. sym (skip_rep n (codec_by C t) bs)) e c c'
+        (reads_times (codec_by C t) e (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t d) T) n
+          (λ some_left c1 c2. whole t h d c1 c2 e s (inner n some_left l)) c c' q)
+      where
+        inner : (n : ℕ) → 0 < n → need names calls g₀ (array n t) ≤ D → need names calls g₀ t ≤ D
+        inner zero z l = absurd omega
+        inner (suc n) z l = rw same_need (rw same_need at l)
+
+    more_ok : (t : Ty) (ts : Alts) (i n e : ℕ) → Enters T (word T i) (skip (codec_by C t)) e
+        → ((k : ℕ) → k < n → Enters T (word T (suc i + k)) (skip (variant C ts k)) e) × ((k : ℕ) → n ≤ k → (bs : List ℕ) → skip (variant C ts k) bs ≡ none)
+        → ((k : ℕ) → k < suc n → Enters T (word T (i + k)) (skip (variant C (or t ts) k)) e) × ((k : ℕ) → suc n ≤ k → (bs : List ℕ) → skip (variant C (or t ts) k) bs ≡ none)
+    more_ok t ts i n e first rest = (here , past_end)
+      where
+        here : (k : ℕ) → k < suc n → Enters T (word T (i + k)) (skip (variant C (or t ts) k)) e
+        here zero z = let j : i + 0 ≡ i = omega in rw j first
+        here (suc k) z = let j : i + suc k ≡ suc i + k = omega in rw j (rest.0 k (omega z))
+        past_end : (k : ℕ) → suc n ≤ k → (bs : List ℕ) → skip (variant C (or t ts) k) bs ≡ none
+        past_end zero z = absurd omega
+        past_end (suc k) z = rest.1 k (omega z)
+
+    mutual
+      shape_ok : (t : Ty) → Good t
+      shape_ok bool = λ d c c' e s l q. absurd (none≢some q)
+      shape_ok (u n) = λ d c c' e s l q. absurd (none≢some q)
+      shape_ok text = text_ok
+      shape_ok (sized n) = λ d c c' e s l q. absurd (none≢some q)
+      shape_ok (array n t) = array_ok n t (shape_ok t)
+      shape_ok (vec t) = vec_ok t (shape_ok t)
+      shape_ok (option t) = option_ok t (shape_ok t)
+      shape_ok (map k v) = map_ok k v (shape_ok k) (shape_ok v)
+      shape_ok unit = λ d c c' e s l q. absurd (none≢some q)
+      shape_ok (both a t) = both_ok a t (shape_ok a) (shape_ok t)
+      shape_ok (enum ts) = enum_ok ts (all_ok ts)
+      shape_ok (name i) = λ d c c' e s l q. name_ok i d c c' e s (rw same_need at l) q
+
+      all_ok : (ts : Alts) → AllGood ts
+      all_ok end i zero e s h = (λ k z. absurd omega , λ k z bs. refl)
+      all_ok end i (suc n) e s h = absurd (true≢false (sym h))
+      all_ok (or t ts) i zero e s h = absurd (true≢false (sym h))
+      all_ok (or t ts) i (suc n) e s h =
+        let b : (block T (need names calls g₀ t) (try (atoms names calls g₀ t) (shape_by T names calls g₀ N t 0) T) (word T i) ≡ true)
+                 × (all_by T names calls g₀ N ts (suc i) n ≡ true) = both_true _ _ h in
+        more_ok t ts i n e (in_block t (shape_ok t) (word T i) e s b.0) (all_ok ts (suc i) n e s b.1)
+
+    level : (t : Ty) (d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + D ≡ 500 → need names calls g₀ t ≤ D
+        → try (atoms names calls g₀ t) (shape_by T names calls g₀ N t d) T c ≡ some c' → Reads T (skip (codec_by C t)) e c c'
+    level t = whole t (shape_ok t)
+
+  -- Names, whether written out in place or called. `f` is the fuel that the blocks of recursive names were checked with.
+  mod _ (names : ℕ → Ty) (calls : ℕ → Option ℕ) (f : ℕ)
+      (blocks : (i a : ℕ) → calls i ≡ some a → named T names calls f i a ≡ true)
+      (sizes : (i a : ℕ) → calls i ≡ some a → 1 ≤ lower names calls f (names i)) where
+    abbrev Fit : ℕ → Type 0
+    Fit D = (g : ℕ) (t : Ty) (d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + D ≡ 500 → need names calls g t ≤ D
+        → fits T names calls g t d c ≡ some c' → Reads T (skip (codec names D t)) e c c'
+
+    -- What a name needs, and where its value ends, one level further in.
+    abbrev needs : ℕ → ℕ → ℕ
+    needs g i = elim (calls i) [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ]
+
+    abbrev place : ℕ → ℕ → ℕ → Option ℕ → Cursor → Option Cursor
+    place g i d m = elim m [ some a ↦ called T names calls a d | none ↦ try (atoms names calls g (names i)) (shape T names calls g (names i) (suc d)) T ]
+
+    abbrev N : ℕ → ℕ → ℕ → Cursor → Option Cursor
+    N g i d = place g i d (calls i)
+
+    -- A call is right if its block is.
+    call_ok : (r : List ℕ → Option (List ℕ)) (a d e : ℕ) (c c' : Cursor) → Enters T a r (e + d) → called T names calls a d c ≡ some c' → Reads T r e c c'
+    call_ok r a d e (inside pc done todo) c' ent q = absurd (none≢some q)
+    call_ok r a d e (at pc) c' ent q =
+      let p : ((is_op (op_at T pc) call && eqb (word T (pc + 1)) a && eqb (word T (pc + 2)) d) ≡ true) × (at (past T (pc + 3)) ≡ c') = when_true _ _ _ q in
+      let b : ((is_op (op_at T pc) call && eqb (word T (pc + 1)) a) ≡ true) × (eqb (word T (pc + 2)) d ≡ true) = both_true _ _ p.0 in
+      let b2 : (is_op (op_at T pc) call ≡ true) × (eqb (word T (pc + 1)) a ≡ true) = both_true _ _ b.0 in
+      let w : word T (pc + 1) ≡ a = grind in
+      let v : word T (pc + 2) ≡ d = grind in
+      rw (← p.1) (reads_call T pc e r (is_op_same _ _ b2.0) (rw (w , v) ent))
+
+    fit_zero : Fit 0
+    fit_zero zero t d c c' e s l q =
+      level names calls 0 (λ i d c. none) (λ _. never) (λ _. 0) 0 (λ t. refl) (need_ok names calls 0 0) (lower_ok names calls f sizes 0 0)
+        (atoms_ok names calls 0 0) (λ i d c c' e s l q. absurd (none≢some q)) t d c c' e s l q
+    fit_zero (suc g) t d c c' e s l q =
+      level names calls (suc g) (N g) (λ _. never) (needs g) 0 (λ t. refl) (need_ok names calls (suc g) 0) (lower_ok names calls f sizes 0 (suc g))
+        (atoms_ok names calls (suc g) 0) (λ i d c c' e s. by_name i d c c' e s (calls i) refl) t d c c' e s l q
+      where
+        by_name : (i d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + 0 ≡ 500 → (m : Option ℕ) → calls i ≡ m
+            → elim m [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ] ≤ 0
+            → place g i d m c ≡ some c'
+            → Reads T (skip never) e c c'
+        by_name i d c c' e s none z l q = absurd omega
+        by_name i d c c' e s (some a) z l q =
+          call_ok (skip never) a d e c c'
+            (block_enters T (suc (need names calls f (names i))) a (e + d) (fits T names calls f (names i) 1) (skip never) (blocks i a z)
+              (λ room. absurd (omega (room , s))) (λ far bs. refl)) q
+
+    fit_more : (D : ℕ) → Fit D → Fit (suc D)
+    fit_more D next zero t d c c' e s l q =
+      level names calls 0 (λ i d c. none) (λ i. codec names D (names i)) (λ _. 0) (suc D) (λ t. refl) (need_ok names calls 0 (suc D))
+        (lower_ok names calls f sizes (suc D) 0) (atoms_ok names calls 0 (suc D)) (λ i d c c' e s l q. absurd (none≢some q)) t d c c' e s l q
+    fit_more D next (suc g) t d c c' e s l q =
+      level names calls (suc g) (N g) (λ i. codec names D (names i)) (needs g) (suc D) (λ t. refl) (need_ok names calls (suc g) (suc D))
+        (lower_ok names calls f sizes (suc D) (suc g)) (atoms_ok names calls (suc g) (suc D))
+        (λ i d c c' e s. by_name i d c c' e s (calls i) refl) t d c c' e s l q
+      where
+        by_name : (i d : ℕ) (c c' : Cursor) (e : ℕ) → e + d + suc D ≡ 500 → (m : Option ℕ) → calls i ≡ m
+            → elim m [ none ↦ suc (need names calls g (names i)) | some a ↦ 0 ] ≤ suc D
+            → place g i d m c ≡ some c'
+            → Reads T (skip (codec names D (names i))) e c c'
+        by_name i d c c' e s none z l q = next g (names i) (suc d) c c' e (omega s) (omega l) q
+        by_name i d c c' e s (some a) z l q =
+          call_ok (skip (codec names D (names i))) a d e c c'
+            (block_enters T (suc (need names calls f (names i))) a (e + d) (fits T names calls f (names i) 1) (skip (codec names D (names i))) (blocks i a z)
+              (λ room c2 k. next f (names i) 1 (at (suc a)) c2 (e + d) (omega s) (omega (room , s)) k)
+              (λ far. need_ok names calls f D (names i) (omega (far , s)))) q
+
+    fit_ok : (D : ℕ) → Fit D
+    fit_ok zero = fit_zero
+    fit_ok (suc D) = fit_more D (fit_ok D)
+
+-- `each` says that every recursive name has its block and is never empty.
+found_calls : (T : List ℕ) (names : ℕ → Ty) (cs : List (ℕ × ℕ)) (g : ℕ) (rest : List (ℕ × ℕ)) → each T names cs g rest ≡ true
+    → (i a : ℕ) → find rest i ≡ some a → (named T names (find cs) g i a ≡ true) × (1 ≤ lower names (find cs) g (names i))
+found_calls T names cs g [] h i a q = absurd (none≢some q)
+found_calls T names cs g (c ∷ rest) h i a q =
+  let b : ((named T names (find cs) g c.0 c.1 && leb 1 (lower names (find cs) g (names c.0))) ≡ true) × (each T names cs g rest ≡ true) = both_true _ _ h in
+  let b2 : (named T names (find cs) g c.0 c.1 ≡ true) × (leb 1 (lower names (find cs) g (names c.0)) ≡ true) = both_true _ _ b.0 in
+  this_one (eqb c.0 i) refl q b2 (found_calls T names cs g rest b.1 i a)
+  where
+    this_one : (t : Bool) → eqb c.0 i ≡ t → cond t (some c.1) (find rest i) ≡ some a
+        → (named T names (find cs) g c.0 c.1 ≡ true) × (leb 1 (lower names (find cs) g (names c.0)) ≡ true)
+        → (find rest i ≡ some a → (named T names (find cs) g i a ≡ true) × (1 ≤ lower names (find cs) g (names i)))
+        → (named T names (find cs) g i a ≡ true) × (1 ≤ lower names (find cs) g (names i))
+    this_one false e q k next = next q
+    this_one true e q k next =
+      let same : c.0 ≡ i = grind in
+      let place : c.1 ≡ a = same_some q in
+      let size : 1 ≤ lower names (find cs) g (names c.0) = grind in
+      (rw (same , place) at k.0 , rw same at size)
+
+-- The theorem. Whatever the bytes, the engine stops, and its answer is the spec's.
+pub right : (T : List ℕ) (names : ℕ → Ty) (cs : List (ℕ × ℕ)) (g : ℕ) (t : Ty) → describes T names cs g t ≡ true
+    → (bs : List ℕ) → Bytes bs → (b : Bool) → After b (skip (codec names 500 t) bs) (λ r. b ≡ is_nil r) → Ends T (enter T 0 0 bs []) b
+right T names cs g t h bs y b q =
+  let p : (block T (need names (find cs) g t) (fits T names (find cs) g t 0) 0 ≡ true) × (each T names cs g cs ≡ true) = both_true _ _ h in
+  let blocks : (i a : ℕ) → find cs i ≡ some a → named T names (find cs) g i a ≡ true = λ i a e. (found_calls T names cs g cs p.1 i a e).0 in
+  let sizes : (i a : ℕ) → find cs i ≡ some a → 1 ≤ lower names (find cs) g (names i) = λ i a e. (found_calls T names cs g cs p.1 i a e).1 in
+  block_enters T (need names (find cs) g t) 0 0 (fits T names (find cs) g t 0) (skip (codec names 500 t)) p.0
+    (λ room c k. fit_ok T names (find cs) g blocks sizes 500 g t 0 (at 1) c 0 refl (omega room) k)
+    (λ far. need_ok names (find cs) g 500 t (omega far))
+    [] b bs y (after_map b (skip (codec names 500 t) bs) _ _ (λ r e z. (0 , ap stop (sym e))) q)
