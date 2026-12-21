@@ -1,0 +1,23 @@
+[package]
+name = "bcs-lab"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+default-run = "bcs-lab"
+description = "Compares bcs-core with the reference decoders on real and damaged Sui transactions."
+
+[dependencies]
+bcs-core = { path = "../core" }
+bcs-schema = { path = "../schema" }
+bcs = "0.1.6"
+serde = "1"
+serde_json = "1"
+serde-reflection = "0.5.2"
+sui-sdk-types = { version = "0.5.0", features = ["serde", "hash"] }
+base64 = "0.22"
+bs58 = "0.5"
+blake2 = "0.10"
+
+[features]
+count = []

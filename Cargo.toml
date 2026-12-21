@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "schema"]
+members = ["core", "schema", "lab"]
 exclude = ["toolchain"]
 resolver = "2"
 
