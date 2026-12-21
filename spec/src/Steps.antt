@@ -1,0 +1,598 @@
+-- What the engine does at each instruction, said with the readers of `Skip`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from bcs.Bounds use Less, less_all, less_entries
+from bcs.Codec use Codec, rep
+from bcs.Engine use Atom, Ends, Frame, Op, State, any, atom_of, back, blob, call, checks, deep, do_blob, do_enum, do_op, do_str, do_vec, do_vrun, enter, enum as enum', fresh, go, is, key, mark, meets, opt, push, run, runs, step, stop, str, two_way, used, vec as vec', vrun, word, words
+from bcs.Fits use Cursor, after_key, anys, arg_at, at, bind, block, eat, inside, is_op, load, op_at, past, put, returns, same, same_all, settle, spelled, strip, when
+from bcs.Skip use After, Bytes, after_bind, after_map, entries, none≢some, opted, rest_of, sized_by, skip, skip_all, skip_bytes, skip_rep, tagged, takes, takes_anys, takes_append, when_cond
+from bcs.Text use utf8
+from bcs.Uleb use len, tag
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, length, length-drop, take
+from native.Nat use mul-le-mul_left
+from std.Bool use Bool, cond, false, true, true≢false, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use Path, ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub both_true : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both_true true b h = (refl , h)
+both_true false b h = absurd (true≢false (sym h))
+
+abbrev some_or : {A : Type 0} → A → Option A → A
+some_or a none = a
+some_or a (some b) = b
+
+pub same_some : {A : Type 0} {a b : A} → some a ≡ some b → a ≡ b
+same_some {a} e = ap (some_or a) e
+
+pub when_true : {A : Type 0} (t : Bool) (a b : A) → when t a ≡ some b → (t ≡ true) × (a ≡ b)
+when_true true a b h = (refl , same_some h)
+when_true false a b h = absurd (none≢some h)
+
+pub cond_same : {A : Type 0} (t : Bool) (a : A) → cond t a a ≡ a
+cond_same true a = refl
+cond_same false a = refl
+
+pub is_op_same : (a b : Op) → is_op a b ≡ true → a ≡ b
+is_op_same run run h = refl
+is_op_same blob blob h = refl
+is_op_same str str h = refl
+is_op_same vrun vrun h = refl
+is_op_same vec' vec' h = refl
+is_op_same opt opt h = refl
+is_op_same enum' enum' h = refl
+is_op_same call call h = refl
+is_op_same mark mark h = refl
+is_op_same key key h = refl
+is_op_same _ _ h = absurd (true≢false (sym h))
+
+-- ---- The checks of a run are its atoms
+
+put_ok : (j : ℕ) (a : Atom) (xs ys : List Atom) (bs : List ℕ) → put j a xs ≡ some ys
+    → takes ys bs ≡ cond (meets a (word bs j)) (takes xs bs) none
+put_ok j a [] ys bs h = absurd (none≢some h)
+put_ok zero a (any ∷ xs) ys bs h = rw (← same_some h) (first bs)
+  where
+    first : (bs : List ℕ) → takes (a ∷ xs) bs ≡ cond (meets a (word bs 0)) (takes (any ∷ xs) bs) none
+    first [] = sym (cond_same (meets a 255) none)
+    first (b ∷ bs) = refl
+put_ok zero a (two_way ∷ xs) ys bs h = absurd (none≢some h)
+put_ok zero a (is n ∷ xs) ys bs h = absurd (none≢some h)
+put_ok (suc j) a (c ∷ xs) ys bs h = go (put j a xs) (put_ok j a xs) h
+  where
+    swap : (t s : Bool) (r : Option (List ℕ)) → cond t (cond s r none) none ≡ cond s (cond t r none) none
+    swap true s r = refl
+    swap false s r = sym (cond_same s none)
+    under : (zs : List Atom) → ((bs : List ℕ) → takes zs bs ≡ cond (meets a (word bs j)) (takes xs bs) none)
+        → (bs : List ℕ) → takes (c ∷ zs) bs ≡ cond (meets a (word bs (suc j))) (takes (c ∷ xs) bs) none
+    under zs f [] = sym (cond_same (meets a 255) none)
+    under zs f (b ∷ bs) = rw (f bs) (swap (meets c b) (meets a (word bs j)) (takes xs bs))
+    go : (m : Option (List Atom)) → ((zs : List Atom) (bs : List ℕ) → m ≡ some zs → takes zs bs ≡ cond (meets a (word bs j)) (takes xs bs) none)
+        → bind m (λ r. some (c ∷ r)) ≡ some ys → takes ys bs ≡ cond (meets a (word bs (suc j))) (takes (c ∷ xs) bs) none
+    go none f e = absurd (none≢some e)
+    go (some zs) f e = rw (← same_some e) (under zs (λ bs. f zs bs refl) bs)
+
+same_room : (a b l m : ℕ) → a ≤ l → m ≡ l - a → leb (a + b) l ≡ leb b m
+same_room a b l m h e = by_test (leb b m) refl
+  where
+    by_test : (t : Bool) → leb b m ≡ t → leb (a + b) l ≡ t
+    by_test true g = let k : b ≤ m = grind in let j : a + b ≤ l = omega (h , e , k) in grind
+    by_test false g = let k : m < b = grind in let j : l < a + b = omega (h , e , k) in grind
+
+takes_bytes : (xs : List Atom) (bs r : List ℕ) → Bytes bs → takes xs bs ≡ some r → Bytes r
+takes_bytes [] bs r h e = rw (same_some e) at h
+takes_bytes (x ∷ xs) [] r h e = absurd (none≢some e)
+takes_bytes (x ∷ xs) (b ∷ bs) r h e = go (meets x b) (takes_bytes xs bs r h.1) e
+  where
+    go : (t : Bool) → (takes xs bs ≡ some r → Bytes r) → cond t (takes xs bs) none ≡ some r → Bytes r
+    go true f g = f g
+    go false f g = absurd (none≢some g)
+
+skip_all_bytes : (A : Codec) (n : ℕ) (bs : List ℕ) → Bytes bs → (r : List ℕ) → skip_all n (skip A) bs ≡ some r → Bytes r
+skip_all_bytes A n bs y r e = skip_bytes (rep n A) bs y r (skip_rep n A bs ∙ e)
+
+bytes_drop : (n : ℕ) (bs : List ℕ) → Bytes bs → Bytes (drop n bs)
+bytes_drop zero bs y = y
+bytes_drop (suc n) [] y = tt
+bytes_drop (suc n) (b ∷ bs) y = bytes_drop n bs y.1
+
+mod _ (T : List ℕ) where
+  pub spelled_ok : (i count n : ℕ) (ys : List Atom) (bs : List ℕ) → spelled T i count n ≡ some ys
+      → takes ys bs ≡ cond (leb n (length bs)) (cond (checks T i count bs) (some (drop n bs)) none) none
+  spelled_ok i zero n ys bs h = rw (← same_some h) (takes_anys n bs ∙ when_cond (leb n (length bs)) (drop n bs))
+  spelled_ok i (suc k) n ys bs h = more (spelled_ok (suc i) k n) (spelled T (suc i) k n) refl h
+    where
+      swap : (t s u : Bool) (r : Option (List ℕ)) → cond t (cond s (cond u r none) none) none ≡ cond s (cond (t && u) r none) none
+      swap true s u r = refl
+      swap false s u r = sym (cond_same s none)
+      more : (next : (zs : List Atom) (bs : List ℕ) → spelled T (suc i) k n ≡ some zs
+              → takes zs bs ≡ cond (leb n (length bs)) (cond (checks T (suc i) k bs) (some (drop n bs)) none) none)
+          → (m : Option (List Atom)) → spelled T (suc i) k n ≡ m → bind m (put (word T i / 65536) (atom_of (word T i))) ≡ some ys
+          → takes ys bs ≡ cond (leb n (length bs)) (cond (checks T i (suc k) bs) (some (drop n bs)) none) none
+      more next none e g = absurd (none≢some g)
+      more next (some zs) e g =
+        let one : takes ys bs ≡ cond (meets (atom_of (word T i)) (word bs (word T i / 65536))) (takes zs bs) none = put_ok (word T i / 65536) (atom_of (word T i)) zs ys bs g in
+        one ∙ rw (next zs bs e) (swap _ (leb n (length bs)) (checks T (suc i) k bs) (some (drop n bs)))
+
+  -- The first `n` bytes off, if they pass.
+  abbrev pub passed : (n : ℕ) (ok : Bool) → List ℕ → Option (List ℕ)
+  passed n ok bs = cond (leb n (length bs)) (cond ok (some (drop n bs)) none) none
+
+  -- `n` runs of the same size, whose room is checked once.
+  pub runs_ok : (i count size : ℕ) (ys : List Atom) → spelled T i count size ≡ some ys → (n : ℕ) (bs : List ℕ)
+      → skip_all n (takes ys) bs ≡ passed (n * size) (runs T i count size n bs) bs
+  runs_ok i count size ys h zero bs = let z : 0 * size ≡ 0 = grind in let e : leb 0 (length bs) ≡ true = grind_qf in rw (z , e) refl
+  runs_ok i count size ys h (suc n) bs = rw (spelled_ok i count size ys bs h) (go (leb size (length bs)) refl (checks T i count bs) (runs_ok i count size ys h n (drop size bs)))
+    where
+      size_more : suc n * size ≡ size + n * size
+      size_more = grind
+      left : length (drop size bs) ≡ length bs - size
+      left = length-drop size bs
+      go : (t : Bool) → leb size (length bs) ≡ t → (c : Bool)
+          → skip_all n (takes ys) (drop size bs) ≡ passed (n * size) (runs T i count size n (drop size bs)) (drop size bs)
+          → bind (cond t (cond c (some (drop size bs)) none) none) (skip_all n (takes ys)) ≡ passed (suc n * size) (c && runs T i count size n (drop size bs)) bs
+      go true e true q =
+        let room : leb (size + n * size) (length bs) ≡ leb (n * size) (length (drop size bs)) = same_room size (n * size) (length bs) (length (drop size bs)) grind left in
+        rw (q , size_more , room , drop-drop (n * size) size bs) refl
+      go true e false q = sym (cond_same _ none)
+      go false e c q = let room : leb (suc n * size) (length bs) ≡ false = grind in rw room refl
+
+  -- ---- Turns of the loop
+
+  pub later : (s : State) (b : Bool) → Ends T (step T s) b → Ends T s b
+  later s b (k , e) = (suc k , e)
+
+  is_go : State → Bool
+  is_go (go _ _ _ _) = true
+  is_go (stop b) = false
+
+  pub earlier : (pc e : ℕ) (bs : List ℕ) (K : List Frame) (b : Bool) → Ends T (go pc e bs K) b → Ends T (step T (go pc e bs K)) b
+  unfolding is_go
+  earlier pc e bs K b (zero , h) = absurd (true≢false (ap is_go h))
+  earlier pc e bs K b (suc k , h) = (k , h)
+
+  pub halts : (b : Bool) → b ≡ false → Ends T (stop false) b
+  halts b h = (0 , ap stop (sym h))
+
+  -- One turn at a known instruction.
+  pub turn : (o : Op) (pc e : ℕ) (bs : List ℕ) (K : List Frame) (b : Bool) → op_at T pc ≡ o
+      → Ends T (do_op T o pc e K (arg_at T pc) bs) b → Ends T (go pc e bs K) b
+  turn o pc e bs K b h r = later (go pc e bs K) b (rw h r)
+
+  -- A mark changes nothing that matters here.
+  pub before_mark : (pc e : ℕ) (bs : List ℕ) (K : List Frame) (b : Bool) → Ends T (go (past T pc) e bs K) b → Ends T (go pc e bs K) b
+  before_mark pc e bs K b h = by_op (is_op (op_at T pc) mark) refl h
+    where
+      by_op : (t : Bool) → is_op (op_at T pc) mark ≡ t → Ends T (go (cond t (pc + 1) pc) e bs K) b → Ends T (go pc e bs K) b
+      by_op true g r = turn mark pc e bs K b (is_op_same _ _ g) r
+      by_op false g r = r
+
+  -- What the engine will answer from a place in the table, with these bytes to come.
+  abbrev pub Runs : ℕ → List Frame → Bool → Cursor → List ℕ → Type 0
+  Runs e K b (at pc) bs = Ends T (go pc e bs K) b
+  Runs e K b (inside pc done todo) bs =
+    load T pc ≡ some (done ++ todo) → (all : List ℕ) → takes done all ≡ some bs → Ends T (go pc e all K) b
+
+  -- Between two places the engine reads a value of `A`, or refuses.
+  abbrev pub Reads : (List ℕ → Option (List ℕ)) → ℕ → Cursor → Cursor → Type 0
+  Reads f e c d = (K : List Frame) (b : Bool) (bs : List ℕ) → Bytes bs → After b (f bs) (λ r. Bytes r → Runs e K b d r) → Runs e K b c bs
+
+  -- From an instruction to the end of its block, given what comes after it.
+  run_turn : (pc e : ℕ) (all : List ℕ) (K : List Frame) (b : Bool) (ys : List Atom) → load T pc ≡ some ys
+      → After b (takes ys all) (λ r. Ends T (go (suc pc + arg_at T pc / 65536) e r K) b) → Ends T (go pc e all K) b
+  run_turn pc e all K b ys h r = by_op (is_op (op_at T pc) run) refl h
+    where
+      done : (t c : Bool) → After b (cond t (cond c (some (drop (arg_at T pc % 65536) all)) none) none) (λ r. Ends T (go (suc pc + arg_at T pc / 65536) e r K) b)
+          → Ends T (cond t (cond c (go (suc pc + arg_at T pc / 65536) e (drop (arg_at T pc % 65536) all) K) (stop false)) (stop false)) b
+      done true true q = q
+      done true false q = halts b q
+      done false c q = halts b q
+      by_op : (t : Bool) → is_op (op_at T pc) run ≡ t → cond t (spelled T (suc pc) (arg_at T pc / 65536) (arg_at T pc % 65536)) none ≡ some ys
+          → Ends T (go pc e all K) b
+      by_op false g l = absurd (none≢some l)
+      by_op true g l =
+        turn run pc e all K b (is_op_same _ _ g)
+          (done (leb (arg_at T pc % 65536) (length all)) (checks T (suc pc) (arg_at T pc / 65536) all)
+            (rw (spelled_ok (suc pc) (arg_at T pc / 65536) (arg_at T pc % 65536) ys all l) at r))
+
+  atom_same : (a b : Atom) → same a b ≡ true → a ≡ b
+  atom_same any any h = refl
+  atom_same two_way two_way h = refl
+  atom_same (is a) (is b) h = let e : a ≡ b = grind in ap is e
+  atom_same _ _ h = absurd (true≢false (sym h))
+
+  pub atoms_same : (xs ys : List Atom) → same_all xs ys ≡ true → xs ≡ ys
+  atoms_same [] [] h = refl
+  atoms_same (x ∷ xs) (y ∷ ys) h =
+    let p : (same x y ≡ true) × (same_all xs ys ≡ true) = both_true _ _ h in
+    let e : x ≡ y = atom_same x y p.0 in
+    let f : xs ≡ ys = atoms_same xs ys p.1 in
+    rw (e , f) refl
+  atoms_same [] (y ∷ ys) h = absurd (true≢false (sym h))
+  atoms_same (x ∷ xs) [] h = absurd (true≢false (sym h))
+
+  strip_ok : (xs todo rest : List Atom) → strip xs todo ≡ some rest → todo ≡ xs ++ rest
+  strip_ok [] todo rest h = same_some h
+  strip_ok (x ∷ xs) [] rest h = absurd (none≢some h)
+  strip_ok (x ∷ xs) (y ∷ todo) rest h = go (same x y) refl h (strip_ok xs todo rest)
+    where
+      go : (t : Bool) → same x y ≡ t → cond t (strip xs todo) none ≡ some rest → (strip xs todo ≡ some rest → todo ≡ xs ++ rest)
+          → y ∷ todo ≡ x ∷ (xs ++ rest)
+      go true e g f = let a : x ≡ y = atom_same x y e in rw (a , f g) refl
+      go false e g f = absurd (none≢some g)
+
+  -- Inside a run, or at its start, the atoms `xs` are read off.
+  eat_ok : (pc e : ℕ) (done xs rest : List Atom) (all bs : List ℕ) (K : List Frame) (b : Bool) (d : Cursor)
+      → load T pc ≡ some (done ++ (xs ++ rest)) → takes done all ≡ some bs → Bytes bs → settle T pc (done ++ xs) rest ≡ some d
+      → After b (takes xs bs) (λ r. Bytes r → Runs e K b d r) → Ends T (go pc e all K) b
+  eat_ok pc e done xs rest all bs K b d l t y s h = by_rest rest l s (takes xs bs) refl h
+    where
+      whole : (rest : List Atom) → takes (done ++ (xs ++ rest)) all ≡ bind (takes xs bs) (takes rest)
+      whole rest = takes_append done (xs ++ rest) all ∙ rw t (takes_append xs rest bs)
+      by_rest : (rest : List Atom) → load T pc ≡ some (done ++ (xs ++ rest)) → settle T pc (done ++ xs) rest ≡ some d
+          → (m : Option (List ℕ)) → takes xs bs ≡ m → After b m (λ r. Bytes r → Runs e K b d r) → Ends T (go pc e all K) b
+      by_rest rest l s none f h = run_turn pc e all K b _ l (rw (whole rest , f) h)
+      by_rest [] l s (some r) f h =
+        run_turn pc e all K b _ l (rw (whole [] , f)
+          (before_mark _ e r K b (rw (← same_some s) at (h (takes_bytes xs bs r y f)))))
+      by_rest (a ∷ rest) l s (some r) f h =
+        (rw (← same_some s) at (h (takes_bytes xs bs r y f)))
+          (rw (append_assoc) l) all (takes_append done xs all ∙ rw t f)
+
+  -- `eat` moves over the atoms of a type of fixed size.
+  pub eat_reads : (f : List ℕ → Option (List ℕ)) (xs : List Atom) → ((bs : List ℕ) → Bytes bs → f bs ≡ takes xs bs)
+      → (e : ℕ) (c d : Cursor) → eat T xs c ≡ some d → Reads f e c d
+  eat_reads f [] a e c d h K b bs y r = rw (← same_some h) at ((rw (a bs y) at r) y)
+  eat_reads f (x ∷ xs) a e (at pc) d h K b bs y r = first (load T pc) refl h
+    where
+      second : (todo : List Atom) → load T pc ≡ some todo → (m : Option (List Atom)) → strip (x ∷ xs) todo ≡ m
+          → bind m (settle T pc (x ∷ xs)) ≡ some d → Ends T (go pc e bs K) b
+      second todo l none g s = absurd (none≢some s)
+      second todo l (some rest) g s =
+        let t : todo ≡ (x ∷ xs) ++ rest = strip_ok (x ∷ xs) todo rest g in
+        eat_ok pc e [] (x ∷ xs) rest bs bs K b d (l ∙ ap some t) refl y s (rw (a bs y) at r)
+      first : (m : Option (List Atom)) → load T pc ≡ m → bind m (λ todo. bind (strip (x ∷ xs) todo) (settle T pc (x ∷ xs))) ≡ some d
+          → Ends T (go pc e bs K) b
+      first none l s = absurd (none≢some s)
+      first (some todo) l s = second todo l (strip (x ∷ xs) todo) refl s
+  eat_reads f (x ∷ xs) a e (inside pc done todo) d h K b bs y r = λ l all t. second l all t (strip (x ∷ xs) todo) refl h
+    where
+      second : load T pc ≡ some (done ++ todo) → (all : List ℕ) → takes done all ≡ some bs
+          → (m : Option (List Atom)) → strip (x ∷ xs) todo ≡ m
+          → bind m (settle T pc (done ++ x ∷ xs)) ≡ some d → Ends T (go pc e all K) b
+      second l all t none g s = absurd (none≢some s)
+      second l all t (some rest) g s =
+        let u : todo ≡ (x ∷ xs) ++ rest = strip_ok (x ∷ xs) todo rest g in
+        eat_ok pc e done (x ∷ xs) rest all bs K b d (l ∙ ap (λ z. some (done ++ z)) u) t y s (rw (a bs y) at r)
+
+  -- ---- Blocks and frames
+
+  -- A block reads a value and goes back to the innermost frame.
+  abbrev pub Enters : ℕ → (List ℕ → Option (List ℕ)) → ℕ → Type 0
+  Enters body f e = (K : List Frame) (b : Bool) (bs : List ℕ) → Bytes bs
+      → After b (f bs) (λ r. Bytes r → Ends T (back T K r) b) → Ends T (enter T body e bs K) b
+
+  at_ret : (e : ℕ) (K : List Frame) (b : Bool) (d : Cursor) → returns T (some d) ≡ true → (s : List ℕ) → Ends T (back T K s) b → Runs e K b d s
+  at_ret e K b (at pc) t s q = let z : word T pc ≡ 0 = grind in later (go pc e s K) b (rw z q)
+  at_ret e K b (inside pc done todo) t s q = absurd (true≢false (sym t))
+
+  pub block_enters : (nd body e : ℕ) (g : Cursor → Option Cursor) (f : List ℕ → Option (List ℕ)) → block T nd g body ≡ true
+      → (e + nd ≤ 500 → (d : Cursor) → g (at (suc body)) ≡ some d → Reads f e (at (suc body)) d)
+      → (500 < e + nd → (bs : List ℕ) → f bs ≡ none) → Enters body f e
+  block_enters nd body e g f h reads fails K b bs y r =
+    let p : (eqb (word T body / 65536) nd ≡ true) × (returns T (g (at (suc body))) ≡ true) = both_true _ _ h in
+    let same : word T body / 65536 ≡ nd = grind in
+    rw same (by_depth (leb (e + nd) 500) refl (g (at (suc body))) refl p.1)
+    where
+      by_depth : (t : Bool) → leb (e + nd) 500 ≡ t → (m : Option Cursor) → g (at (suc body)) ≡ m → returns T m ≡ true
+          → Ends T (cond t (go (suc body) e bs K) (stop false)) b
+      by_depth false l m q t = let far : 500 < e + nd = grind in halts b (rw (fails far bs) at r)
+      by_depth true l none q t = absurd (true≢false (sym t))
+      by_depth true l (some d) q t =
+        let room : e + nd ≤ 500 = grind in
+        reads room d q K b bs y (after_map b (f bs) _ _ (λ s k z. at_ret e K b d t s (k z)) r)
+
+  pub push_back : (next pc e : ℕ) (K : List Frame) (r : List ℕ) (b : Bool) → pc + words T (word T pc) ≡ next
+      → Ends T (go next e r K) b → Ends T (back T (push T next pc e K) r) b
+  push_back next pc e K r b h q = by_word (eqb (word T next) 0) refl
+    where
+      by_word : (t : Bool) → eqb (word T next) 0 ≡ t
+          → Ends T (back T (cond t K (record { place = pc; level = e; left = 0; prev = none; start = [] } ∷ K)) r) b
+      by_word true z = let zero_word : word T next ≡ 0 = grind in rw zero_word at (earlier next e r K b q)
+      by_word false z = rw h q
+
+  -- ---- The elements of a list
+
+  pub each_element : (pc e : ℕ) (f : List ℕ → Option (List ℕ)) → op_at T pc ≡ vec' → Enters (word T (pc + 1)) f (e + word T (pc + 3))
+      → (n : ℕ) (p : Option (List ℕ)) (s : List ℕ) (K : List Frame) (b : Bool) (bs : List ℕ) → Bytes bs
+      → After b (skip_all n f bs) (λ r. Bytes r → Ends T (go (pc + 4) e r K) b)
+      → Ends T (back T (record { place = pc; level = e; left = n; prev = p; start = s } ∷ K) bs) b
+  each_element pc e f o h zero p s K b bs y r = rw o (r y)
+  each_element pc e f o h (suc n) p s K b bs y r =
+    h (record { place = pc; level = e; left = n; prev = p; start = bs } ∷ K) b bs y
+      (after_map b (f bs) _ _ (λ t k z. each_element pc e f o h n p bs K b t z k) (after_bind b (f bs) (skip_all n f) _ r))
+
+  -- ---- Instructions that read a list
+
+  sized_none : (f g : ℕ → List ℕ → Option (List ℕ)) (d : Option (len.Val × List ℕ)) → ((n : ℕ) (r : List ℕ) → f n r ≡ g n r) → sized_by d f ≡ sized_by d g
+  sized_none f g none h = refl
+  sized_none f g (some (n , r)) h = h n.0 r
+
+  -- The rest of a length is bytes, and the list goes on from there.
+  len_rest : (bs : List ℕ) → Bytes bs → (n : len.Val) (r : List ℕ) → len.dec bs ≡ some (n , r) → Bytes r
+  len_rest bs y n r e = skip_bytes len bs y r (ap rest_of e)
+
+  skip_all_same : (f : List ℕ → Option (List ℕ)) (xs : List Atom) → ((bs : List ℕ) → Bytes bs → f bs ≡ takes xs bs)
+      → (n : ℕ) (bs : List ℕ) → Bytes bs → skip_all n f bs ≡ skip_all n (takes xs) bs
+  skip_all_same f xs h zero bs y = refl
+  skip_all_same f xs h (suc n) bs y = rw (h bs y) (go (takes xs bs) (takes_bytes xs bs) (skip_all_same f xs h n))
+    where
+      go : (m : Option (List ℕ)) → ((r : List ℕ) → Bytes bs → m ≡ some r → Bytes r)
+          → ((r : List ℕ) → Bytes r → skip_all n f r ≡ skip_all n (takes xs) r) → bind m (skip_all n f) ≡ bind m (skip_all n (takes xs))
+      go none q g = refl
+      go (some r) q g = g r (q r y refl)
+
+  runs_free : (i size n : ℕ) (bs : List ℕ) → runs T i 0 size n bs ≡ true
+  runs_free i size zero bs = refl
+  runs_free i size (suc n) bs = runs_free i size n (drop size bs)
+
+  -- What the two list instructions do once the length is known. `w` is the depth of an element.
+  list_of_runs : (f : List ℕ → Option (List ℕ)) (e w size n : ℕ) (r : List ℕ) (K : List Frame) (b ok : Bool) (next : ℕ)
+      → (500 < e + w → (bs : List ℕ) → f bs ≡ none)
+      → (e + w ≤ 500 → skip_all n f r ≡ passed (n * size) ok r)
+      → (n ≡ 0 → ok ≡ true)
+      → After b (skip_all n f r) (λ s. Ends T (go next e s K) b)
+      → Ends T (cond (deep T n (e + w)) (stop false)
+          (cond (leb (n * size) (length r)) (cond ok (go next e (drop (n * size) r) K) (stop false)) (stop false))) b
+  list_of_runs f e w size zero r K b ok next far near all_right h =
+    let z : 0 * size ≡ 0 = grind in let room : leb 0 (length r) ≡ true = grind_qf in rw (z , room , all_right refl) h
+  list_of_runs f e w size (suc n) r K b ok next far near all_right h = by_depth (ltb 500 (e + w)) refl
+    where
+      finish : (t c : Bool) → After b (cond t (cond c (some (drop (suc n * size) r)) none) none) (λ s. Ends T (go next e s K) b)
+          → Ends T (cond t (cond c (go next e (drop (suc n * size) r) K) (stop false)) (stop false)) b
+      finish true true q = q
+      finish true false q = halts b q
+      finish false c q = halts b q
+      by_depth : (t : Bool) → ltb 500 (e + w) ≡ t
+          → Ends T (cond t (stop false) (cond (leb (suc n * size) (length r)) (cond ok (go next e (drop (suc n * size) r) K) (stop false)) (stop false))) b
+      by_depth true l = halts b (rw (far grind r) at h)
+      by_depth false l = finish (leb (suc n * size) (length r)) ok (rw (near grind) at h)
+
+  -- A list as the spec reads it.
+  abbrev pub listed : (List ℕ → Option (List ℕ)) → List ℕ → Option (List ℕ)
+  listed f bs = sized_by (len.dec bs) (λ n. skip_all n f)
+
+  -- After an instruction: go on behind it, and behind a mark.
+  onward : (q e : ℕ) (K : List Frame) (b : Bool) (m : Option (List ℕ)) → ((r : List ℕ) → m ≡ some r → Bytes r)
+      → After b m (λ r. Bytes r → Runs e K b (at (past T q)) r) → After b m (λ r. Ends T (go q e r K) b)
+  onward q e K b none y h = h
+  onward q e K b (some r) y h = before_mark q e r K b (h (y r refl))
+
+  pub reads_blob : (pc e : ℕ) (A : Codec) → op_at T pc ≡ blob
+      → (500 < e + word T (pc + 1) → (bs : List ℕ) → skip A bs ≡ none)
+      → (e + word T (pc + 1) ≤ 500 → (bs : List ℕ) → Bytes bs → skip A bs ≡ takes (anys (arg_at T pc)) bs)
+      → Reads (listed (skip A)) e (at pc) (at (past T (pc + 2)))
+  reads_blob pc e A o far near K b bs y h = turn blob pc e bs K b o (go_on (len.dec bs) refl h)
+    where
+      go_on : (d : Option (len.Val × List ℕ)) → len.dec bs ≡ d
+          → After b (sized_by d (λ n. skip_all n (skip A))) (λ r. Bytes r → Runs e K b (at (past T (pc + 2))) r)
+          → Ends T (do_blob T pc e K (arg_at T pc) d) b
+      go_on none g h = halts b h
+      go_on (some (n , r)) g h =
+        let z : Bytes r = len_rest bs y n r g in
+        list_of_runs (skip A) e (word T (pc + 1)) (arg_at T pc) n.0 r K b true (pc + 2) far
+          (λ l. skip_all_same (skip A) (anys (arg_at T pc)) (near l) n.0 r z
+            ∙ runs_ok 0 0 (arg_at T pc) (anys (arg_at T pc)) refl n.0 r ∙ rw (runs_free 0 (arg_at T pc) n.0 r) refl)
+          (λ _. refl)
+          (onward (pc + 2) e K b (skip_all n.0 (skip A) r) (skip_all_bytes A n.0 r z) h)
+
+  pub reads_vrun : (pc e : ℕ) (A : Codec) (ys : List Atom) → op_at T pc ≡ vrun
+      → spelled T (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536) ≡ some ys
+      → (500 < e + word T (pc + 1) → (bs : List ℕ) → skip A bs ≡ none)
+      → (e + word T (pc + 1) ≤ 500 → (bs : List ℕ) → Bytes bs → skip A bs ≡ takes ys bs)
+      → Reads (listed (skip A)) e (at pc) (at (past T (pc + 2 + arg_at T pc / 65536)))
+  reads_vrun pc e A ys o sp far near K b bs y h = turn vrun pc e bs K b o (go_on (len.dec bs) refl h)
+    where
+      go_on : (d : Option (len.Val × List ℕ)) → len.dec bs ≡ d
+          → After b (sized_by d (λ n. skip_all n (skip A))) (λ r. Bytes r → Runs e K b (at (past T (pc + 2 + arg_at T pc / 65536))) r)
+          → Ends T (do_vrun T pc e K (arg_at T pc) d) b
+      go_on none g h = halts b h
+      go_on (some (n , r)) g h =
+        let z : Bytes r = len_rest bs y n r g in
+        list_of_runs (skip A) e (word T (pc + 1)) (arg_at T pc % 65536) n.0 r K b
+          (runs T (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536) n.0 r) (pc + 2 + arg_at T pc / 65536) far
+          (λ l. skip_all_same (skip A) ys (near l) n.0 r z ∙ runs_ok (pc + 2) (arg_at T pc / 65536) (arg_at T pc % 65536) ys sp n.0 r)
+          (λ q. rw q refl)
+          (onward (pc + 2 + arg_at T pc / 65536) e K b (skip_all n.0 (skip A) r) (skip_all_bytes A n.0 r z) h)
+
+  pub reads_vec : (pc e lo : ℕ) (A : Codec) → op_at T pc ≡ vec' → word T (pc + 2) ≤ lo → ((bs : List ℕ) → Less lo bs (skip A bs))
+      → Enters (word T (pc + 1)) (skip A) (e + word T (pc + 3)) → Reads (listed (skip A)) e (at pc) (at (past T (pc + 4)))
+  reads_vec pc e lo A o low less ent K b bs y h = turn vec' pc e bs K b o (go_on (len.dec bs) refl h)
+    where
+      too_few : (n : ℕ) (r : List ℕ) → length r < n * word T (pc + 2) → (m : Option (List ℕ)) → Less (n * lo) r m → m ≡ none
+      too_few n r l none q = refl
+      too_few n r l (some s) q = let g : n * word T (pc + 2) ≤ n * lo = mul-le-mul_left n low in absurd (omega (l , q , g))
+      go_on : (d : Option (len.Val × List ℕ)) → len.dec bs ≡ d
+          → After b (sized_by d (λ n. skip_all n (skip A))) (λ r. Bytes r → Runs e K b (at (past T (pc + 4))) r)
+          → Ends T (do_vec T pc e K (arg_at T pc) d) b
+      go_on none g h = halts b h
+      go_on (some (n , r)) g h = by_room (leb (n.0 * word T (pc + 2)) (length r)) refl
+        where
+          z : Bytes r
+          z = len_rest bs y n r g
+          by_room : (t : Bool) → leb (n.0 * word T (pc + 2)) (length r) ≡ t
+              → Ends T (cond t (back T (record { place = pc; level = e; left = n.0; prev = none; start = r } ∷ K) r) (stop false)) b
+          by_room false l = halts b (rw (too_few n.0 r grind _ (less_all n.0 lo (skip A) less r)) at h)
+          by_room true l =
+            each_element pc e (skip A) o ent n.0 none r K b r z
+              (after_map b (skip_all n.0 (skip A) r) _ _ (λ s k x. before_mark (pc + 4) e s K b (k x)) h)
+
+  pub reads_str : (pc e : ℕ) → op_at T pc ≡ str
+      → Reads (λ bs. sized_by (len.dec bs) (λ n r. cond (leb n (length r)) (when (utf8 (take n r)) (drop n r)) none)) e (at pc) (at (past T (pc + 1)))
+  reads_str pc e o K b bs y h = turn str pc e bs K b o (go_on (len.dec bs) refl h)
+    where
+      tests : (n : ℕ) (r : List ℕ) → Bytes r → (t c : Bool)
+          → After b (cond t (when c (drop n r)) none) (λ r. Bytes r → Runs e K b (at (past T (pc + 1))) r)
+          → Ends T (cond t (cond c (go (pc + 1) e (drop n r) K) (stop false)) (stop false)) b
+      tests n r z true true h = before_mark (pc + 1) e (drop n r) K b (h (bytes_drop n r z))
+      tests n r z true false h = halts b h
+      tests n r z false c h = halts b h
+      go_on : (d : Option (len.Val × List ℕ)) → len.dec bs ≡ d
+          → After b (sized_by d (λ n r. cond (leb n (length r)) (when (utf8 (take n r)) (drop n r)) none)) (λ r. Bytes r → Runs e K b (at (past T (pc + 1))) r)
+          → Ends T (do_str T pc e K (arg_at T pc) d) b
+      go_on none g h = halts b h
+      go_on (some (n , r)) g h = tests n.0 r (len_rest bs y n r g) (leb n.0 (length r)) (utf8 (take n.0 r)) h
+
+  -- ---- Instructions that enter a block once
+
+  -- `next` is behind the instruction at `pc`.
+  enter_once : (next pc body e d : ℕ) (f : List ℕ → Option (List ℕ)) → pc + words T (word T pc) ≡ next → Enters body f d
+      → (K : List Frame) (b : Bool) (bs : List ℕ) → Bytes bs → After b (f bs) (λ r. Bytes r → Runs e K b (at (past T next)) r)
+      → Ends T (enter T body d bs (push T next pc e K)) b
+  enter_once next pc body e d f w ent K b bs y h =
+    ent (push T next pc e K) b bs y
+      (after_map b (f bs) _ _ (λ r k z. push_back next pc e K r b w (before_mark next e r K b (k z))) h)
+
+  pub reads_call : (pc e : ℕ) (f : List ℕ → Option (List ℕ)) → op_at T pc ≡ call → Enters (word T (pc + 1)) f (e + word T (pc + 2))
+      → Reads f e (at pc) (at (past T (pc + 3)))
+  reads_call pc e f o ent K b bs y h =
+    turn call pc e bs K b o (enter_once (pc + 3) pc (word T (pc + 1)) e (e + word T (pc + 2)) f (rw o refl) ent K b bs y h)
+
+  pub reads_opt : (pc e : ℕ) (f : List ℕ → Option (List ℕ)) → op_at T pc ≡ opt → Enters (word T (pc + 1)) f (e + word T (pc + 2))
+      → Reads (opted f) e (at pc) (at (past T (pc + 3)))
+  reads_opt pc e f o ent K b [] y h = turn opt pc e [] K b o (halts b h)
+  reads_opt pc e f o ent K b (zero ∷ bs) y h = turn opt pc e (0 ∷ bs) K b o (before_mark (pc + 3) e bs K b (h y.1))
+  reads_opt pc e f o ent K b (suc zero ∷ bs) y h =
+    turn opt pc e (1 ∷ bs) K b o (enter_once (pc + 3) pc (word T (pc + 1)) e (e + word T (pc + 2)) f (rw o refl) ent K b bs y.1 h)
+  reads_opt pc e f o ent K b (suc (suc n) ∷ bs) y h = turn opt pc e (suc (suc n) ∷ bs) K b o (halts b h)
+
+  pub reads_enum : (pc e : ℕ) (B : ℕ → Codec) → op_at T pc ≡ enum'
+      → ((i : ℕ) → i < arg_at T pc → Enters (word T (pc + 2 + i)) (skip (B i)) (e + word T (pc + 1)))
+      → ((i : ℕ) → arg_at T pc ≤ i → (bs : List ℕ) → skip (B i) bs ≡ none)
+      → Reads (λ bs. tagged (tag.dec bs) (λ i. skip (B i))) e (at pc) (at (past T (pc + 2 + arg_at T pc)))
+  reads_enum pc e B o ent out K b bs y h = turn enum' pc e bs K b o (go_on (tag.dec bs) refl h)
+    where
+      go_on : (d : Option (tag.Val × List ℕ)) → tag.dec bs ≡ d
+          → After b (tagged d (λ i. skip (B i))) (λ r. Bytes r → Runs e K b (at (past T (pc + 2 + arg_at T pc))) r)
+          → Ends T (do_enum T pc e K (arg_at T pc) d) b
+      go_on none g h = halts b h
+      go_on (some (i , r)) g h = by_tag (ltb i.0 (arg_at T pc)) refl
+        where
+          by_tag : (t : Bool) → ltb i.0 (arg_at T pc) ≡ t
+              → Ends T (cond t (enter T (word T (pc + 2 + i.0)) (e + word T (pc + 1)) r (push T (pc + 2 + arg_at T pc) pc e K)) (stop false)) b
+          by_tag false l = halts b (rw (out i.0 grind r) at h)
+          by_tag true l =
+            enter_once (pc + 2 + arg_at T pc) pc (word T (pc + 2 + i.0)) e (e + word T (pc + 1)) (skip (B i.0)) (rw o omega)
+              (ent i.0 grind) K b r (skip_bytes tag bs y r (ap rest_of g)) h
+
+  -- ---- Maps
+
+  mod _ (pc e : ℕ) (Kc Vc : Codec) (gk gv : Cursor → Option Cursor) where
+    abbrev entry_frame : ℕ → Option (List ℕ) → List ℕ → Frame
+    entry_frame n p s = record { place = pc; level = e; left = n; prev = p; start = s }
+
+    -- What an entry's block does: a key, the comparison, a value, and back to the map.
+    abbrev Entry : ℕ → ℕ → Type 0
+    Entry body d = (n : ℕ) (p : Option (List ℕ)) (K : List Frame) (b : Bool) (bs : List ℕ) → Bytes bs
+        → After b (skip Kc bs) (λ r. After b (cond (fresh p (used bs r)) (skip Vc r) none)
+            (λ s. Bytes s → Ends T (back T (entry_frame n (some (used bs r)) bs ∷ K) s) b))
+        → Ends T (enter T body d bs (entry_frame n p bs ∷ K)) b
+
+    entry_ok : (nd body d : ℕ) → block T nd (λ c. bind (after_key T (gk c)) gv) body ≡ true
+        → (d + nd ≤ 500 → (c : Cursor) → gk (at (suc body)) ≡ some c → Reads (skip Kc) d (at (suc body)) c)
+        → (d + nd ≤ 500 → (c c' : Cursor) → gv c ≡ some c' → Reads (skip Vc) d c c')
+        → (500 < d + nd → (bs : List ℕ) → bind (skip Kc bs) (skip Vc) ≡ none)
+        → Entry body d
+    entry_ok nd body d h key_reads value_reads fails n p K b bs y r =
+      let q : (eqb (word T body / 65536) nd ≡ true) × (returns T (bind (after_key T (gk (at (suc body)))) gv) ≡ true) = both_true _ _ h in
+      let same : word T body / 65536 ≡ nd = grind in
+      rw same (by_depth (leb (d + nd) 500) refl (gk (at (suc body))) refl q.1)
+      where
+        F : List Frame
+        F = entry_frame n p bs ∷ K
+        F' : List ℕ → List Frame
+        F' k = entry_frame n (some k) bs ∷ K
+        nothing : (m : Option (List ℕ)) → bind m (skip Vc) ≡ none
+            → After b m (λ r. After b (cond (fresh p (used bs r)) (skip Vc r) none) (λ s. Bytes s → Ends T (back T (F' (used bs r)) s) b)) → b ≡ false
+        nothing none g h = h
+        nothing (some r) g h = let u : Path (Option (List ℕ)) (cond (fresh p (used bs r)) none none) none = cond_same (fresh p (used bs r)) none in rw u at (rw g at h)
+        value : (room : d + nd ≤ 500) (pk : ℕ) (r : List ℕ) → Bytes r → (m : Option Cursor) → gv (at (past T (pk + 1))) ≡ m → returns T m ≡ true
+            → (t : Bool) → After b (cond t (skip Vc r) none) (λ s. Bytes s → Ends T (back T (F' (used bs r)) s) b)
+            → Ends T (cond t (go (pk + 1) d r (F' (used bs r))) (stop false)) b
+        value room pk r z none g u t h = absurd (true≢false (sym u))
+        value room pk r z (some c) g u false h = halts b h
+        value room pk r z (some c) g u true h =
+          before_mark (pk + 1) d r (F' (used bs r)) b
+            (value_reads room (at (past T (pk + 1))) c g (F' (used bs r)) b r z
+              (after_map b (skip Vc r) _ _ (λ s k x. at_ret d (F' (used bs r)) b c u s (k x)) h))
+        key_then : (room : d + nd ≤ 500) (c : Cursor) → returns T (bind (after_key T (some c)) gv) ≡ true
+            → (r : List ℕ) → Bytes r → After b (cond (fresh p (used bs r)) (skip Vc r) none) (λ s. Bytes s → Ends T (back T (F' (used bs r)) s) b)
+            → Runs d F b c r
+        key_then room (inside pk done todo) u r z h = absurd (true≢false (sym u))
+        key_then room (at pk) u r z h = by_op (is_op (op_at T pk) key) refl u
+          where
+            by_op : (t : Bool) → is_op (op_at T pk) key ≡ t → returns T (bind (when t (at (past T (pk + 1)))) gv) ≡ true → Ends T (go pk d r F) b
+            by_op false g u = absurd (true≢false (sym u))
+            by_op true g u =
+              turn key pk d r F b (is_op_same _ _ g)
+                (value room pk r z (gv (at (past T (pk + 1)))) refl u (fresh p (used bs r)) h)
+        by_depth : (t : Bool) → leb (d + nd) 500 ≡ t → (m : Option Cursor) → gk (at (suc body)) ≡ m
+            → returns T (bind (after_key T m) gv) ≡ true → Ends T (cond t (go (suc body) d bs F) (stop false)) b
+        by_depth false l m g u = let far : 500 < d + nd = grind in halts b (nothing (skip Kc bs) (fails far bs) r)
+        by_depth true l none g u = absurd (true≢false (sym u))
+        by_depth true l (some c) g u =
+          let room : d + nd ≤ 500 = grind in
+          key_reads room c g F b bs y (after_map b (skip Kc bs) _ _ (λ r k z. key_then room c u r z k) r)
+
+    map_loop : (d : ℕ) → op_at T pc ≡ vec' → d ≡ e + word T (pc + 3) → Entry (word T (pc + 1)) d
+        → (n : ℕ) (p : Option (List ℕ)) (s : List ℕ) (K : List Frame) (b : Bool) (bs : List ℕ) → Bytes bs
+        → After b (entries (skip Kc) (skip Vc) n p bs) (λ r. Bytes r → Ends T (go (pc + 4) e r K) b)
+        → Ends T (back T (entry_frame n p s ∷ K) bs) b
+    map_loop d o q ent zero p s K b bs y r = rw o (r y)
+    map_loop d o q ent (suc n) p s K b bs y r =
+      rw (← q)
+        (ent n p K b bs y
+          (after_map b (skip Kc bs) _ _
+            (λ r k. split (λ p' s z. map_loop d o q ent n p' bs K b s z) (fresh p (used bs r)) (skip Vc r) (some (used bs r)) k)
+            (after_bind b (skip Kc bs) _ _ r)))
+      where
+        split : ((p' : Option (List ℕ)) (s : List ℕ) → Bytes s
+                → After b (entries (skip Kc) (skip Vc) n p' s) (λ r. Bytes r → Ends T (go (pc + 4) e r K) b)
+                → Ends T (back T (entry_frame n p' bs ∷ K) s) b)
+            → (t : Bool) (m : Option (List ℕ)) (p' : Option (List ℕ))
+            → After b (cond t (bind m (entries (skip Kc) (skip Vc) n p')) none) (λ r. Bytes r → Ends T (go (pc + 4) e r K) b)
+            → After b (cond t m none) (λ s. Bytes s → Ends T (back T (entry_frame n p' bs ∷ K) s) b)
+        split next false m p' h = h
+        split next true none p' h = h
+        split next true (some s) p' h = λ z. next p' s z h
+
+  -- A map is a list of entries, with the engine's own check of the order.
+  pub reads_map : (pc e lk lv nd : ℕ) (Kc Vc : Codec) (gk gv : Cursor → Option Cursor) → op_at T pc ≡ vec' → word T (pc + 2) ≤ lk + lv
+      → ((bs : List ℕ) → Less lk bs (skip Kc bs)) → ((bs : List ℕ) → Less lv bs (skip Vc bs))
+      → block T nd (λ c. bind (after_key T (gk c)) gv) (word T (pc + 1)) ≡ true
+      → (e + word T (pc + 3) + nd ≤ 500 → (c : Cursor) → gk (at (suc (word T (pc + 1)))) ≡ some c
+          → Reads (skip Kc) (e + word T (pc + 3)) (at (suc (word T (pc + 1)))) c)
+      → (e + word T (pc + 3) + nd ≤ 500 → (c c' : Cursor) → gv c ≡ some c' → Reads (skip Vc) (e + word T (pc + 3)) c c')
+      → (500 < e + word T (pc + 3) + nd → (bs : List ℕ) → bind (skip Kc bs) (skip Vc) ≡ none)
+      → Reads (λ bs. sized_by (len.dec bs) (λ n. entries (skip Kc) (skip Vc) n none)) e (at pc) (at (past T (pc + 4)))
+  reads_map pc e lk lv nd Kc Vc gk gv o low less_k less_v blk key_reads value_reads fails K b bs y h =
+    turn vec' pc e bs K b o (go_on (len.dec bs) refl h)
+    where
+      too_few : (n : ℕ) (r : List ℕ) → length r < n * word T (pc + 2) → (m : Option (List ℕ)) → Less (n * (lk + lv)) r m → m ≡ none
+      too_few n r l none q = refl
+      too_few n r l (some s) q = let g : n * word T (pc + 2) ≤ n * (lk + lv) = mul-le-mul_left n low in absurd (omega (l , q , g))
+      go_on : (d : Option (len.Val × List ℕ)) → len.dec bs ≡ d
+          → After b (sized_by d (λ n. entries (skip Kc) (skip Vc) n none)) (λ r. Bytes r → Runs e K b (at (past T (pc + 4))) r)
+          → Ends T (do_vec T pc e K (arg_at T pc) d) b
+      go_on none g h = halts b h
+      go_on (some (n , r)) g h = by_room (leb (n.0 * word T (pc + 2)) (length r)) refl
+        where
+          by_room : (t : Bool) → leb (n.0 * word T (pc + 2)) (length r) ≡ t
+              → Ends T (cond t (back T (record { place = pc; level = e; left = n.0; prev = none; start = r } ∷ K) r) (stop false)) b
+          by_room false l = halts b (rw (too_few n.0 r grind _ (less_entries n.0 lk lv (skip Kc) (skip Vc) less_k less_v none r)) at h)
+          by_room true l =
+            map_loop pc e Kc Vc gk gv (e + word T (pc + 3)) o refl
+              (entry_ok pc e Kc Vc gk gv nd (word T (pc + 1)) (e + word T (pc + 3)) blk key_reads value_reads fails)
+              n.0 none r K b r (len_rest bs y n r g)
+              (after_map b (entries (skip Kc) (skip Vc) n.0 none r) _ _ (λ s k x. before_mark (pc + 4) e s K b (k x)) h)

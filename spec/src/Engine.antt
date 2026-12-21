@@ -1,0 +1,197 @@
+-- The engine in `core/src/lib.rs`, one turn of its loop at a time.
+--
+-- What it keeps from the Rust: the words of the table, the program counter, the frames and when they are left out,
+-- the depth, and each check in its order. The position is the list of bytes that are still to come.
+-- What it leaves out: the offsets that the Rust notes on its tape, and the caller's limits on stack and tape.
+-- What it takes from the spec: how a length, a tag and UTF-8 are read.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from bcs.Text use utf8
+from bcs.Types use before
+from bcs.Uleb use len, tag
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The word at a place. There is no word 255 in a table that `Fits` accepts, so running off its end is an error.
+abbrev pub word : List ℕ → ℕ → ℕ
+word [] i = 255
+word (w ∷ ws) zero = w
+word (w ∷ ws) (suc i) = word ws i
+
+pub data Op : Type 0 where
+  ret run blob str vrun vec opt enum call mark key bad : Op
+
+abbrev pub op_of : ℕ → Op
+op_of zero = ret
+op_of (suc zero) = run
+op_of (suc (suc zero)) = blob
+op_of (suc (suc (suc zero))) = str
+op_of (suc (suc (suc (suc zero)))) = vrun
+op_of (suc (suc (suc (suc (suc zero))))) = vec
+op_of (suc (suc (suc (suc (suc (suc zero)))))) = opt
+op_of (suc (suc (suc (suc (suc (suc (suc zero))))))) = enum
+op_of (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = call
+op_of (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) = mark
+op_of (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) = key
+op_of _ = bad
+
+pub record Frame : Type 0 where
+  -- The word that made the frame, and the depth there.
+  pub place : ℕ
+  pub level : ℕ
+  -- How many elements are still to come.
+  pub left : ℕ
+  -- For a map: the previous key, and the bytes from the start of this entry.
+  pub prev : Option (List ℕ)
+  pub start : List ℕ
+
+pub data State : Type 0 where
+  go : (pc depth : ℕ) → List ℕ → List Frame → State
+  stop : Bool → State
+
+-- A byte of a fixed run: any byte, a bool, or one given byte.
+pub data Atom : Type 0 where
+  any two_way : Atom
+  is : ℕ → Atom
+
+abbrev pub meets : Atom → ℕ → Bool
+meets any b = true
+meets two_way b = ltb b 2
+meets (is v) b = eqb b v
+
+-- A check is `offset << 16 | kind << 8 | value`.
+abbrev pub atom_of : ℕ → Atom
+atom_of c = cond (eqb (c / 256 % 256) 0) two_way (is (c % 256))
+
+abbrev pub is_nil : List ℕ → Bool
+is_nil [] = true
+is_nil (b ∷ bs) = false
+
+abbrev pub used : List ℕ → List ℕ → List ℕ
+used start rest = take (length start - length rest) start
+
+abbrev pub fresh : Option (List ℕ) → List ℕ → Bool
+fresh none k = true
+fresh (some p) k = before p k
+
+mod _ (T : List ℕ) where
+  -- The checks of a run: `n` words from `i` on.
+  abbrev pub checks : ℕ → ℕ → List ℕ → Bool
+  checks i zero bs = true
+  checks i (suc n) bs = meets (atom_of (word T i)) (word bs (word T i / 65536)) && checks (suc i) n bs
+
+  abbrev pub enter : ℕ → ℕ → List ℕ → List Frame → State
+  enter body depth bs K = cond (leb (depth + word T body / 65536) 500) (go (suc body) depth bs K) (stop false)
+
+  -- How many words an instruction with a frame takes.
+  abbrev pub words : ℕ → ℕ
+  words w = elim (op_of (w % 256)) [ vec ↦ 4 | enum ↦ 2 + w / 256 | _ ↦ 3 ]
+
+  -- Back to the innermost frame: its next element, or what follows it.
+  abbrev pub back_to : Frame → List Frame → List ℕ → ℕ → State
+  back_to f K bs zero = go (f.place + words (word T f.place)) f.level bs K
+  back_to f K bs (suc n) =
+    enter (word T (f.place + 1)) (f.level + word T (f.place + 3)) bs (record { place = f.place; level = f.level; left = n; prev = f.prev; start = bs } ∷ K)
+
+  abbrev pub back : List Frame → List ℕ → State
+  back [] bs = stop (is_nil bs)
+  back (f ∷ K) bs = back_to f K bs f.left
+
+  -- No frame where nothing is left to come back to.
+  abbrev pub push : (next pc depth : ℕ) → List Frame → List Frame
+  push next pc depth K = cond (eqb (word T next) 0) K (record { place = pc; level = depth; left = 0; prev = none; start = [] } ∷ K)
+
+  -- `n` elements of `size` bytes, each with the same checks.
+  abbrev pub runs : (i count size n : ℕ) → List ℕ → Bool
+  runs i count size zero bs = true
+  runs i count size (suc n) bs = checks i count bs && runs i count size n (drop size bs)
+
+  abbrev pub deep : (n depth : ℕ) → Bool
+  deep zero depth = false
+  deep (suc n) depth = ltb 500 depth
+
+  mod _ (pc depth : ℕ) (K : List Frame) (arg : ℕ) where
+    abbrev pub do_run : List ℕ → State
+    do_run bs =
+      cond (leb (arg % 65536) (length bs))
+        (cond (checks (suc pc) (arg / 65536) bs) (go (suc pc + arg / 65536) depth (drop (arg % 65536) bs) K) (stop false))
+        (stop false)
+
+    abbrev pub do_blob : Option (len.Val × List ℕ) → State
+    do_blob none = stop false
+    do_blob (some (n , bs)) =
+      cond (deep n.0 (depth + word T (pc + 1))) (stop false)
+        (cond (leb (n.0 * arg) (length bs)) (go (pc + 2) depth (drop (n.0 * arg) bs) K) (stop false))
+
+    abbrev pub do_str : Option (len.Val × List ℕ) → State
+    do_str none = stop false
+    do_str (some (n , bs)) =
+      cond (leb n.0 (length bs)) (cond (utf8 (take n.0 bs)) (go (pc + 1) depth (drop n.0 bs) K) (stop false)) (stop false)
+
+    abbrev pub do_vrun : Option (len.Val × List ℕ) → State
+    do_vrun none = stop false
+    do_vrun (some (n , bs)) =
+      cond (deep n.0 (depth + word T (pc + 1))) (stop false)
+        (cond (leb (n.0 * (arg % 65536)) (length bs))
+          (cond (runs (pc + 2) (arg / 65536) (arg % 65536) n.0 bs)
+            (go (pc + 2 + arg / 65536) depth (drop (n.0 * (arg % 65536)) bs) K) (stop false))
+          (stop false))
+
+    -- Every element takes at least `min` bytes, so a forged length ends here.
+    abbrev pub do_vec : Option (len.Val × List ℕ) → State
+    do_vec none = stop false
+    do_vec (some (n , bs)) =
+      cond (leb (n.0 * word T (pc + 2)) (length bs))
+        (back (record { place = pc; level = depth; left = n.0; prev = none; start = bs } ∷ K) bs) (stop false)
+
+    abbrev pub do_opt : List ℕ → State
+    do_opt [] = stop false
+    do_opt (zero ∷ bs) = go (pc + 3) depth bs K
+    do_opt (suc zero ∷ bs) = enter (word T (pc + 1)) (depth + word T (pc + 2)) bs (push (pc + 3) pc depth K)
+    do_opt (suc (suc b) ∷ bs) = stop false
+
+    abbrev pub do_enum : Option (tag.Val × List ℕ) → State
+    do_enum none = stop false
+    do_enum (some (i , bs)) =
+      cond (ltb i.0 arg)
+        (enter (word T (pc + 2 + i.0)) (depth + word T (pc + 1)) bs (push (pc + 2 + arg) pc depth K)) (stop false)
+
+    abbrev pub do_call : List ℕ → State
+    do_call bs = enter (word T (pc + 1)) (depth + word T (pc + 2)) bs (push (pc + 3) pc depth K)
+
+  abbrev pub do_key : (pc depth : ℕ) → List Frame → List ℕ → State
+  do_key pc depth [] bs = stop false
+  do_key pc depth (f ∷ K) bs =
+    cond (fresh f.prev (used f.start bs))
+      (go (pc + 1) depth bs (record { place = f.place; level = f.level; left = f.left; prev = some (used f.start bs); start = f.start } ∷ K))
+      (stop false)
+
+  abbrev pub do_op : Op → (pc depth : ℕ) → List Frame → ℕ → List ℕ → State
+  do_op ret pc depth K arg bs = back K bs
+  do_op run pc depth K arg bs = do_run pc depth K arg bs
+  do_op blob pc depth K arg bs = do_blob pc depth K arg (len.dec bs)
+  do_op str pc depth K arg bs = do_str pc depth K arg (len.dec bs)
+  do_op vrun pc depth K arg bs = do_vrun pc depth K arg (len.dec bs)
+  do_op vec pc depth K arg bs = do_vec pc depth K arg (len.dec bs)
+  do_op opt pc depth K arg bs = do_opt pc depth K arg bs
+  do_op enum pc depth K arg bs = do_enum pc depth K arg (tag.dec bs)
+  do_op call pc depth K arg bs = do_call pc depth K arg bs
+  do_op mark pc depth K arg bs = go (pc + 1) depth bs K
+  do_op key pc depth K arg bs = do_key pc depth K bs
+  do_op bad pc depth K arg bs = stop false
+
+  -- One turn of the loop.
+  abbrev pub step : State → State
+  step (stop b) = stop b
+  step (go pc depth bs K) = do_op (op_of (word T pc % 256)) pc depth K (word T pc / 256) bs
+
+  abbrev pub steps : ℕ → State → State
+  steps zero s = s
+  steps (suc k) s = steps k (step s)
+
+  -- The engine stops, and this is its answer.
+  abbrev pub Ends : State → Bool → Type 0
+  Ends s b = (k : ℕ) × (steps k s ≡ stop b)

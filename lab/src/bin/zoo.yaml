@@ -1,0 +1,84 @@
+Bits:
+  STRUCT:
+    - a: BOOL
+    - b: U8
+    - c: U16
+    - d: U32
+    - e: U64
+    - f: U128
+    - g: I8
+    - h: I64
+Digest32:
+  NEWTYPESTRUCT:
+    TUPLEARRAY:
+      CONTENT: U16
+      SIZE: 3
+Empty: UNITSTRUCT
+Everything:
+  ENUM:
+    0:
+      Bits:
+        NEWTYPE:
+          TYPENAME: Bits
+    1:
+      Words:
+        NEWTYPE:
+          SEQ: STR
+    2:
+      Perhaps:
+        STRUCT:
+          - one:
+              OPTION: U16
+          - two:
+              OPTION:
+                OPTION: BOOL
+    3:
+      Table:
+        NEWTYPE:
+          MAP:
+            KEY: STR
+            VALUE: BOOL
+    4:
+      Nested:
+        NEWTYPE:
+          MAP:
+            KEY: U16
+            VALUE:
+              MAP:
+                KEY: U8
+                VALUE: UNIT
+    5:
+      Tree:
+        NEWTYPE:
+          TYPENAME: Tree
+    6:
+      Mixed:
+        TUPLE:
+          - TYPENAME: Digest32
+          - TYPENAME: Empty
+          - TUPLE:
+              - U8
+              - BOOL
+          - BYTES
+    7:
+      Listed:
+        NEWTYPE:
+          SEQ:
+            TUPLE:
+              - BOOL
+              - SEQ: BOOL
+    8:
+      Nothing: UNIT
+Tree:
+  ENUM:
+    0:
+      Leaf: UNIT
+    1:
+      Wrap:
+        NEWTYPE:
+          TYPENAME: Tree
+    2:
+      Many:
+        NEWTYPE:
+          SEQ:
+            TYPENAME: Tree

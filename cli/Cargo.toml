@@ -1,0 +1,12 @@
+[package]
+name = "sui-read"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Shows what a Sui transaction does, from its bytes alone."
+
+[dependencies]
+bcs-sui = { path = "../sui" }
+base64 = "0.22"
+bs58 = "0.5"

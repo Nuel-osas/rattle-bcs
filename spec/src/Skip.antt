@@ -1,0 +1,400 @@
+-- What a decoder does to the input, without the value: the engine never builds one.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from bcs.Codec use Codec, Read, above, dep, empty, flag, items, keep, little_dec, little_enc, rep, sift, such, then_first, then_second, uint
+from bcs.Engine use Atom, fresh, is, meets, two_way, used
+from bcs.Fits use anys, bind, when
+from bcs.Types use before, byte, contents, first_parts, keys, numbers, rising, vec_of
+from bcs.Uleb use encode, len, tag
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, length-append, take
+from std.Bool use Bool, So, cond, false, true, true≢false, ◌&&◌
+from std.List use List, [], head-eq_of_cons-eq, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use Path, ap, fun_ext, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every input is a list of numbers below 256.
+abbrev pub Bytes : List ℕ → Type 0
+Bytes [] = Unit
+Bytes (b ∷ bs) = (b < 256) × Bytes bs
+
+pub bytes_after : (cs bs : List ℕ) → Bytes (cs ++ bs) → Bytes bs
+bytes_after [] bs h = h
+bytes_after (c ∷ cs) bs h = bytes_after cs bs h.1
+
+-- What is left after a value, if there is one.
+abbrev pub rest_of : {V : Type 0} → Option (V × List ℕ) → Option (List ℕ)
+rest_of none = none
+rest_of (some r) = some r.1
+
+abbrev pub skip : Codec → List ℕ → Option (List ℕ)
+skip A bs = rest_of (A.dec bs)
+
+-- An answer `b` given what is left: "no" if nothing was read, and else what `R` says.
+abbrev pub After : Bool → Option (List ℕ) → (List ℕ → Type 0) → Type 0
+After b none R = b ≡ false
+After b (some r) R = R r
+
+pub after_bind : (b : Bool) (m : Option (List ℕ)) (f : List ℕ → Option (List ℕ)) (R : List ℕ → Type 0)
+    → After b (bind m f) R → After b m (λ r. After b (f r) R)
+after_bind b none f R h = h
+after_bind b (some r) f R h = h
+
+pub after_map : (b : Bool) (m : Option (List ℕ)) (R S : List ℕ → Type 0) → ((r : List ℕ) → R r → S r) → After b m R → After b m S
+after_map b none R S f h = h
+after_map b (some r) R S f h = f r h
+
+pub skip_dep : (A B : Codec) (bs : List ℕ) → skip (dep A λ _. B) bs ≡ bind (skip A bs) (skip B)
+skip_dep A B bs = first (A.dec bs)
+  where
+    second : (a : A.Val) (d : Option (B.Val × List ℕ)) → rest_of (then_second A (λ _. B) a d) ≡ rest_of d
+    second a none = refl
+    second a (some r) = refl
+    first : (d : Option (A.Val × List ℕ)) → rest_of (then_first A (λ _. B) d) ≡ bind (rest_of d) (skip B)
+    first none = refl
+    first (some (a , r)) = second a (B.dec r)
+
+abbrev or_nil : Option (List ℕ) → List ℕ
+or_nil none = []
+or_nil (some r) = r
+
+abbrev is_some : {A : Type 0} → Option A → Bool
+is_some none = false
+is_some (some a) = true
+
+pub none≢some : {A : Type 0} {a : A} → none ≡ some a → ⊥
+none≢some e = true≢false (sym (ap is_some e))
+
+pub same_rest : {r s : List ℕ} → some r ≡ some s → r ≡ s
+same_rest e = ap or_nil e
+
+-- The rest of what was read holds bytes again.
+pub skip_bytes : (A : Codec) (bs : List ℕ) → Bytes bs → (r : List ℕ) → skip A bs ≡ some r → Bytes r
+skip_bytes A bs h r = from (A.dec bs) (A.only bs)
+  where
+    from : (d : Option (A.Val × List ℕ)) → Read A.enc bs d → rest_of d ≡ some r → Bytes r
+    from none q e = absurd (none≢some e)
+    from (some (v , s)) q e = rw (same_rest e) at (bytes_after (A.enc v) s (rw q at h))
+
+-- ---- A number of fixed size
+
+-- The first `n` bytes off, if there are so many.
+abbrev pub off : ℕ → List ℕ → Option (List ℕ)
+off n bs = when (leb n (length bs)) (drop n bs)
+
+pub off_more : (n b : ℕ) (bs : List ℕ) → off (suc n) (b ∷ bs) ≡ off n bs
+off_more n b bs = ap (λ t. when t (drop n bs)) (let e : leb (suc n) (suc (length bs)) ≡ leb n (length bs) = grind_qf in e)
+
+pub off_zero : (bs : List ℕ) → off 0 bs ≡ some bs
+off_zero bs = let e : leb 0 (length bs) ≡ true = grind_qf in rw e refl
+
+rest_above : (b : ℕ) (d : Option (ℕ × List ℕ)) → rest_of (above b d) ≡ rest_of d
+rest_above b none = refl
+rest_above b (some r) = refl
+
+little_rest : (n : ℕ) (bs : List ℕ) → Bytes bs → rest_of (little_dec n bs) ≡ off n bs
+little_rest zero bs h = sym (off_zero bs)
+little_rest (suc n) [] h = let e : leb (suc n) 0 ≡ false = grind_qf in rw e refl
+little_rest (suc n) (b ∷ bs) h =
+  let e : ltb b 256 ≡ true = grind_qf h.0 in
+  rw e (rest_above b (little_dec n bs) ∙ little_rest n bs h.1 ∙ sym (off_more n b bs))
+
+abbrev Small : ℕ → Option (ℕ × List ℕ) → Type 0
+Small n none = Unit
+Small n (some r) = r.0 < 256 ^ n
+
+small_above : (n b : ℕ) (d : Option (ℕ × List ℕ)) → Small n d → Small (suc n) (cond (ltb b 256) (above b d) none)
+small_above n b d h = by_size (ltb b 256) refl d h
+  where
+    by_size : (t : Bool) → ltb b 256 ≡ t → (d : Option (ℕ × List ℕ)) → Small n d → Small (suc n) (cond t (above b d) none)
+    by_size false e d h = tt
+    by_size true e none h = tt
+    by_size true e (some (x , r)) h = let lt : b < 256 = grind in let pow : 256 ^ suc n ≡ 256 * 256 ^ n = grind in rw pow (omega (lt , h))
+
+little_all : (n : ℕ) (bs : List ℕ) → Small n (little_dec n bs)
+little_all zero bs = omega
+little_all (suc n) [] = tt
+little_all (suc n) (b ∷ bs) = small_above n b (little_dec n bs) (little_all n bs)
+
+little_small : (n : ℕ) (bs : List ℕ) (x : ℕ) (r : List ℕ) → little_dec n bs ≡ some (x , r) → x < 256 ^ n
+little_small n bs x r e = rw e at (little_all n bs)
+
+pub skip_uint : (n : ℕ) (bs : List ℕ) → Bytes bs → skip (uint n) bs ≡ off n bs
+skip_uint n bs h = kept (little_dec n bs) refl ∙ little_rest n bs h
+  where
+    pass : (x : ℕ) (r : List ℕ) (b : Bool) (e : ltb x (256 ^ n) ≡ b) → b ≡ true
+        → rest_of (keep (λ x. ltb x (256 ^ n)) (little_enc n) (little_dec n) x r b e) ≡ some r
+    pass x r true e t = refl
+    pass x r false e t = absurd (true≢false (sym t))
+    kept : (d : Option (ℕ × List ℕ)) → little_dec n bs ≡ d
+        → rest_of (sift (λ x. ltb x (256 ^ n)) (little_enc n) (little_dec n) d) ≡ rest_of d
+    kept none e = refl
+    kept (some (x , r)) e = let lt : x < 256 ^ n = little_small n bs x r e in pass x r _ refl (grind_qf lt)
+
+-- ---- Lists
+
+abbrev pub skip_all : ℕ → (List ℕ → Option (List ℕ)) → List ℕ → Option (List ℕ)
+skip_all zero f bs = some bs
+skip_all (suc n) f bs = bind (f bs) (skip_all n f)
+
+pub skip_rep : (n : ℕ) (A : Codec) (bs : List ℕ) → skip (rep n A) bs ≡ skip_all n (skip A) bs
+skip_rep zero A bs = refl
+skip_rep (suc n) A bs = skip_dep A (rep n A) bs ∙ ap (bind (skip A bs)) (fun_ext λ r. skip_rep n A r)
+
+-- A length, and then what depends on it.
+abbrev pub sized_by : Option (len.Val × List ℕ) → (ℕ → List ℕ → Option (List ℕ)) → Option (List ℕ)
+sized_by none f = none
+sized_by (some (n , r)) f = f n.0 r
+
+pub skip_vec : (A : Codec) (bs : List ℕ) → skip (vec_of A) bs ≡ sized_by (len.dec bs) (λ n. skip_all n (skip A))
+skip_vec A bs = first (len.dec bs)
+  where
+    second : (n : len.Val) (d : Option ((rep n.0 A).Val × List ℕ)) → rest_of (then_second len (λ n. rep n.0 A) n d) ≡ rest_of d
+    second n none = refl
+    second n (some r) = refl
+    first : (d : Option (len.Val × List ℕ)) → rest_of (then_first len (λ n. rep n.0 A) d) ≡ sized_by d (λ n. skip_all n (skip A))
+    first none = refl
+    first (some (n , r)) = second n ((rep n.0 A).dec r) ∙ skip_rep n.0 A r
+
+-- ---- Fixed runs
+
+abbrev pub takes : List Atom → List ℕ → Option (List ℕ)
+takes [] bs = some bs
+takes (a ∷ xs) [] = none
+takes (a ∷ xs) (b ∷ bs) = cond (meets a b) (takes xs bs) none
+
+pub takes_append : (xs ys : List Atom) (bs : List ℕ) → takes (xs ++ ys) bs ≡ bind (takes xs bs) (takes ys)
+takes_append [] ys bs = refl
+takes_append (x ∷ xs) ys [] = refl
+takes_append (x ∷ xs) ys (b ∷ bs) = by_test (meets x b) (takes_append xs ys bs)
+  where
+    by_test : (t : Bool) → takes (xs ++ ys) bs ≡ bind (takes xs bs) (takes ys)
+        → cond t (takes (xs ++ ys) bs) none ≡ bind (cond t (takes xs bs) none) (takes ys)
+    by_test true h = h
+    by_test false h = refl
+
+pub takes_anys : (n : ℕ) (bs : List ℕ) → takes (anys n) bs ≡ off n bs
+takes_anys zero bs = sym (off_zero bs)
+takes_anys (suc n) [] = let e : leb (suc n) 0 ≡ false = grind_qf in rw e refl
+takes_anys (suc n) (b ∷ bs) = takes_anys n bs ∙ sym (off_more n b bs)
+
+pub skip_flag : (bs : List ℕ) → skip flag bs ≡ takes (two_way ∷ []) bs
+skip_flag [] = refl
+skip_flag (zero ∷ bs) = refl
+skip_flag (suc zero ∷ bs) = refl
+skip_flag (suc (suc n) ∷ bs) = let e : ltb (suc (suc n)) 2 ≡ false = grind_qf in rw e refl
+
+-- ---- Values that pass a test
+
+abbrev pub tested : {V : Type 0} → (V → Bool) → Option (V × List ℕ) → Option (List ℕ)
+tested f none = none
+tested f (some r) = when (f r.0) r.1
+
+pub skip_such : (A : Codec) (f : A.Val → Bool) (bs : List ℕ) → skip (such A f) bs ≡ tested f (A.dec bs)
+skip_such A f bs = go (A.dec bs)
+  where
+    kept : (v : A.Val) (r : List ℕ) (b : Bool) (e : f v ≡ b) → rest_of (keep f A.enc A.dec v r b e) ≡ when b r
+    kept v r true e = refl
+    kept v r false e = refl
+    go : (d : Option (A.Val × List ℕ)) → rest_of (sift f A.enc A.dec d) ≡ tested f d
+    go none = refl
+    go (some (v , r)) = kept v r (f v) refl
+
+byte_round : (b : ℕ) (bs : List ℕ) (h : b < 256) → (p : So (ltb b (256 ^ 1))) → byte.dec (b ∷ bs) ≡ some ((b , p) , bs)
+byte_round b bs h p = let e : b % 256 ≡ b = omega in rw e at (byte.round (b , p) bs)
+
+-- What a row of `n` bytes reads, and that it is those bytes.
+abbrev pub Row : (n : ℕ) → List ℕ → Option ((rep n byte).Val × List ℕ) → Type 0
+Row n bs none = leb n (length bs) ≡ false
+Row n bs (some (v , r)) = (leb n (length bs) ≡ true) × (numbers (items byte n v) ≡ take n bs) × (r ≡ drop n bs)
+
+pub row : (n : ℕ) (bs : List ℕ) → Bytes bs → Row n bs ((rep n byte).dec bs)
+row zero bs h = (grind_qf , refl , refl)
+row (suc n) [] h = grind_qf
+row (suc n) (b ∷ bs) h =
+  let small : So (ltb b (256 ^ 1)) = grind_qf h.0 in
+  rw (byte_round b bs h.0 small) (more ((rep n byte).dec bs) (row n bs h.1))
+  where
+    same_size : leb (suc n) (suc (length bs)) ≡ leb n (length bs)
+    same_size = grind_qf
+    more : {p : So (ltb b (256 ^ 1))} (d : Option ((rep n byte).Val × List ℕ)) → Row n bs d
+        → Row (suc n) (b ∷ bs) (then_second byte (λ _. rep n byte) (b , p) d)
+    more none q = same_size ∙ q
+    more (some (v , r)) (q , e , f) = (same_size ∙ q , ap (λ l. b ∷ l) e , f)
+
+pub skip_text : (f : List ℕ → Bool) (bs : List ℕ) → Bytes bs
+    → skip (such (vec_of byte) (λ v. f (contents v))) bs
+      ≡ sized_by (len.dec bs) (λ n r. cond (leb n (length r)) (when (f (take n r)) (drop n r)) none)
+skip_text f bs h = skip_such (vec_of byte) (λ v. f (contents v)) bs ∙ first (len.dec bs) (λ r. skip_bytes len bs h r)
+  where
+    second : (n : len.Val) (r : List ℕ) (d : Option ((rep n.0 byte).Val × List ℕ)) → Row n.0 r d
+        → tested (λ (v : (vec_of byte).Val). f (contents v)) (then_second len (λ n. rep n.0 byte) n d)
+          ≡ cond (leb n.0 (length r)) (when (f (take n.0 r)) (drop n.0 r)) none
+    second n r none q = rw q refl
+    second n r (some (v , s)) (q , e , g) = rw (q , e , g) refl
+    first : (d : Option (len.Val × List ℕ)) → ((r : List ℕ) → rest_of d ≡ some r → Bytes r)
+        → tested (λ (v : (vec_of byte).Val). f (contents v)) (then_first len (λ n. rep n.0 byte) d)
+          ≡ sized_by d (λ n r. cond (leb n (length r)) (when (f (take n r)) (drop n r)) none)
+    first none q = refl
+    first (some (n , r)) q = second n r ((rep n.0 byte).dec r) (row n.0 r (q r refl))
+
+pub when_cond : (t : Bool) (r : List ℕ) → when t r ≡ cond t (some r) none
+when_cond true r = refl
+when_cond false r = refl
+
+row_off : (n : ℕ) (bs : List ℕ) (d : Option ((rep n byte).Val × List ℕ)) → Row n bs d → rest_of d ≡ off n bs
+row_off n bs none q = rw q refl
+row_off n bs (some (v , r)) (q , e , f) = rw (q , f) refl
+
+len_short : (b : ℕ) (bs : List ℕ) → b < 128 → (p : So (ltb b (2 ^ 31))) → len.dec (b ∷ bs) ≡ some ((b , p) , bs)
+len_short b bs h p = let e : ltb b 128 ≡ true = grind_qf h in rw e at (len.round (b , p) bs)
+
+len_first : (n b : ℕ) (cs r : List ℕ) → n < 128 → b ∷ cs ≡ encode 4 n ++ r → b ≡ n
+len_first n b cs r h q = let e : ltb n 128 ≡ true = grind_qf h in head-eq_of_cons-eq (rw e at q)
+
+pub skip_sized : (n : ℕ) → n < 128 → (bs : List ℕ) → Bytes bs
+    → skip (such (vec_of byte) (λ v. eqb v.0.0 n)) bs ≡ takes (is n ∷ anys n) bs
+skip_sized n lt bs h =
+  skip_such (vec_of byte) (λ v. eqb v.0.0 n) bs ∙ first (len.dec bs) (λ r. skip_bytes len bs h r) ∙ at_front bs
+  where
+    second : (m : len.Val) (r : List ℕ) (d : Option ((rep m.0 byte).Val × List ℕ)) → Row m.0 r d
+        → tested (λ (v : (vec_of byte).Val). eqb v.0.0 n) (then_second len (λ m. rep m.0 byte) m d) ≡ cond (eqb m.0 n) (off m.0 r) none
+    second m r none q = by_test (eqb m.0 n)
+      where
+        by_test : (t : Bool) → none ≡ cond t (off m.0 r) none
+        by_test true = rw q refl
+        by_test false = refl
+    second m r (some (v , s)) (q , e , f) = rw (q , f) (when_cond (eqb m.0 n) (drop m.0 r))
+    first : (d : Option (len.Val × List ℕ)) → ((r : List ℕ) → rest_of d ≡ some r → Bytes r)
+        → tested (λ (v : (vec_of byte).Val). eqb v.0.0 n) (then_first len (λ m. rep m.0 byte) d)
+          ≡ sized_by d (λ m r. cond (eqb m n) (off m r) none)
+    first none q = refl
+    first (some (m , r)) q = second m r ((rep m.0 byte).dec r) (row m.0 r (q r refl))
+    at_front : (bs : List ℕ) → sized_by (len.dec bs) (λ m r. cond (eqb m n) (off m r) none) ≡ takes (is n ∷ anys n) bs
+    at_front [] = refl
+    at_front (b ∷ cs) = by_test (eqb b n) refl
+      where
+        other : eqb b n ≡ false → (d : Option (len.Val × List ℕ)) → Read len.enc (b ∷ cs) d
+            → sized_by d (λ m r. cond (eqb m n) (off m r) none) ≡ none
+        other e none q = refl
+        other e (some (m , r)) q = no (eqb m.0 n) refl
+          where
+            no : (t : Bool) → eqb m.0 n ≡ t → cond t (off m.0 r) none ≡ none
+            no false f = refl
+            no true f =
+              let same : m.0 ≡ n = grind in
+              let bad : b ≡ n = len_first n b cs r lt (rw same at q) in
+              absurd grind
+        by_test : (t : Bool) → eqb b n ≡ t
+            → sized_by (len.dec (b ∷ cs)) (λ m r. cond (eqb m n) (off m r) none) ≡ cond t (takes (anys n) cs) none
+        by_test true e =
+          let same : b ≡ n = grind in
+          let small : So (ltb b (2 ^ 31)) = grind in
+          rw (len_short b cs (rw same lt) small, e, same) (sym (takes_anys n cs))
+        by_test false e = other e (len.dec (b ∷ cs)) (len.only (b ∷ cs))
+
+-- ---- One of several
+
+abbrev pub opted : (List ℕ → Option (List ℕ)) → List ℕ → Option (List ℕ)
+opted f [] = none
+opted f (zero ∷ bs) = some bs
+opted f (suc zero ∷ bs) = f bs
+opted f (suc (suc n) ∷ bs) = none
+
+second_rest : (A : Codec) (B : A.Val → Codec) (a : A.Val) (d : Option ((B a).Val × List ℕ)) → rest_of (then_second A B a d) ≡ rest_of d
+second_rest A B a none = refl
+second_rest A B a (some r) = refl
+
+pub skip_option : (A : Codec) (bs : List ℕ) → skip (dep flag (λ b. cond b A empty)) bs ≡ opted (skip A) bs
+skip_option A [] = refl
+skip_option A (zero ∷ bs) = refl
+skip_option A (suc zero ∷ bs) = second_rest flag (λ b. cond b A empty) true (A.dec bs)
+skip_option A (suc (suc n) ∷ bs) = refl
+
+abbrev pub tagged : Option (tag.Val × List ℕ) → (ℕ → List ℕ → Option (List ℕ)) → Option (List ℕ)
+tagged none f = none
+tagged (some (i , r)) f = f i.0 r
+
+pub skip_enum : (B : ℕ → Codec) (bs : List ℕ) → skip (dep tag (λ i. B i.0)) bs ≡ tagged (tag.dec bs) (λ i. skip (B i))
+skip_enum B bs = go (tag.dec bs)
+  where
+    go : (d : Option (tag.Val × List ℕ)) → rest_of (then_first tag (λ i. B i.0) d) ≡ tagged d (λ i. skip (B i))
+    go none = refl
+    go (some (i , r)) = second_rest tag (λ i. B i.0) i ((B i.0).dec r)
+
+-- ---- Maps: the engine compares each key with the one before as soon as it has read it
+
+abbrev pub chain : Option (List ℕ) → List (List ℕ) → Bool
+chain none ks = rising ks
+chain (some p) ks = rising (p ∷ ks)
+
+mod _ (K V : List ℕ → Option (List ℕ)) where
+  -- The value of an entry whose key is `k`, and then the other entries.
+  abbrev pub entries : ℕ → Option (List ℕ) → List ℕ → Option (List ℕ)
+  entries zero p bs = some bs
+  entries (suc n) p bs = bind (K bs) (λ r. cond (fresh p (used bs r)) (bind (V r) (entries n (some (used bs r)))) none)
+
+used_key : (k r : List ℕ) → used (k ++ r) r ≡ k
+used_key k r =
+  let size : length (k ++ r) ≡ length k + length r = length-append k r in
+  let less : length (k ++ r) - length r ≡ length k = omega size in
+  rw less (take_front k r)
+  where
+    take_front : (k r : List ℕ) → take (length k) (k ++ r) ≡ k
+    take_front [] r = refl
+    take_front (x ∷ k) r = ap (λ l. x ∷ l) (take_front k r)
+
+mod _ (K V : Codec) where
+  abbrev E : Codec
+  E = dep K λ _. V
+
+  abbrev row_of : (n : ℕ) → Option (List ℕ) → Option ((rep n E).Val × List ℕ) → Option (List ℕ)
+  row_of n p = tested (λ es. chain p (first_parts K V (items E n es)))
+
+  chain_step : (p : Option (List ℕ)) (k : List ℕ) (ks : List (List ℕ)) (s : List ℕ)
+      → when (chain p (k ∷ ks)) s ≡ cond (fresh p k) (when (chain (some k) ks) s) none
+  chain_step none k ks s = refl
+  chain_step (some q) k ks s = by_test (before q k)
+    where
+      by_test : (t : Bool) → when (t && rising (k ∷ ks)) s ≡ cond t (when (rising (k ∷ ks)) s) none
+      by_test true = refl
+      by_test false = refl
+
+  cond_none : (t : Bool) → Path (Option (List ℕ)) none (cond t none none)
+  cond_none true = refl
+  cond_none false = refl
+
+  all_entries : (n : ℕ) (p : Option (List ℕ)) (bs : List ℕ) → row_of n p ((rep n E).dec bs) ≡ entries (skip K) (skip V) n p bs
+  all_entries zero none bs = refl
+  all_entries zero (some q) bs = refl
+  all_entries (suc n) p bs = key (all_entries n) (K.dec bs) (K.only bs)
+    where
+      more : (k : K.Val) (v : V.Val) (es : Option ((rep n E).Val × List ℕ)) (rest : Option (List ℕ))
+          → row_of n (some (K.enc k)) es ≡ rest
+          → row_of (suc n) p (then_second E (λ _. rep n E) (k , v) es) ≡ cond (fresh p (K.enc k)) rest none
+      more k v none rest e = rw (← e) (cond_none _)
+      more k v (some (es , s)) rest e = rw (← e) (chain_step p (K.enc k) (first_parts K V (items E n es)) s)
+      value : ((p : Option (List ℕ)) (bs : List ℕ) → row_of n p ((rep n E).dec bs) ≡ entries (skip K) (skip V) n p bs)
+          → (k : K.Val) (d : Option (V.Val × List ℕ))
+          → row_of (suc n) p (then_first E (λ _. rep n E) (then_second K (λ _. V) k d))
+            ≡ cond (fresh p (K.enc k)) (bind (rest_of d) (entries (skip K) (skip V) n (some (K.enc k)))) none
+      value next k none = cond_none _
+      value next k (some (v , s)) = more k v ((rep n E).dec s) _ (next (some (K.enc k)) s)
+      key : ((p : Option (List ℕ)) (bs : List ℕ) → row_of n p ((rep n E).dec bs) ≡ entries (skip K) (skip V) n p bs)
+          → (d : Option (K.Val × List ℕ)) → Read K.enc bs d
+          → row_of (suc n) p (then_first E (λ _. rep n E) (then_first K (λ _. V) d))
+            ≡ bind (rest_of d) (λ r. cond (fresh p (used bs r)) (bind (skip V r) (entries (skip K) (skip V) n (some (used bs r)))) none)
+      key next none q = refl
+      key next (some (k , r)) q = let u : used bs r ≡ K.enc k = rw q (used_key (K.enc k) r) in rw u (value next k (V.dec r))
+
+  pub skip_map : (bs : List ℕ)
+      → skip (such (vec_of (dep K λ _. V)) (λ m. rising (keys K V m))) bs ≡ sized_by (len.dec bs) (λ n. entries (skip K) (skip V) n none)
+  skip_map bs = skip_such (vec_of (dep K λ _. V)) (λ m. rising (keys K V m)) bs ∙ first (len.dec bs)
+    where
+      second : (n : len.Val) (d : Option ((rep n.0 E).Val × List ℕ))
+          → tested (λ (m : (vec_of E).Val). rising (keys K V m)) (then_second len (λ n. rep n.0 E) n d) ≡ row_of n.0 none d
+      second n none = refl
+      second n (some r) = refl
+      first : (d : Option (len.Val × List ℕ))
+          → tested (λ (m : (vec_of E).Val). rising (keys K V m)) (then_first len (λ n. rep n.0 E) d) ≡ sized_by d (λ n. entries (skip K) (skip V) n none)
+      first none = refl
+      first (some (n , r)) = second n ((rep n.0 E).dec r) ∙ all_entries n.0 none r

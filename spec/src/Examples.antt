@@ -1,0 +1,112 @@
+-- The examples in the README of the official `bcs` crate, computed.
+-- They pin down what the theorems can't: that a number's bytes run from low to high, that 1 means present, and so on.
+from Prim.Native.Nat use ℕ
+from bcs.Codec use Codec
+from bcs.Types use Ty, array, bool, both, codec, contents, end, enum, map, option, or, text, u, vec
+from bcs.Uleb use decode, encode, len, tag
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- No names are in use here.
+abbrev C : Ty → Codec
+C = codec (λ _. enum end) 500
+
+true_01 : (C bool).dec [ 0x01 ] ≡ some (true , [])
+true_01 = refl
+
+false_00 : (C bool).dec [ 0x00 ] ≡ some (false , [])
+false_00 = refl
+
+u8 : (C (u 1)).dec [ 0x01 ] ≡ some ((1 , refl) , [])
+u8 = refl
+
+u16 : (C (u 2)).dec [ 0x34, 0x12 ] ≡ some ((4660 , refl) , [])
+u16 = refl
+
+u32 : (C (u 4)).dec [ 0x78, 0x56, 0x34, 0x12 ] ≡ some ((305419896 , refl) , [])
+u32 = refl
+
+u64 : (C (u 8)).dec [ 0x00, 0xEF, 0xCD, 0xAB, 0x78, 0x56, 0x34, 0x12 ] ≡ some ((1311768467750121216 , refl) , [])
+u64 = refl
+
+length_128 : encode 4 128 ≡ [ 0x80, 0x01 ]
+length_128 = refl
+
+length_2^28 : encode 4 268435456 ≡ [ 0x80, 0x80, 0x80, 0x80, 0x01 ]
+length_2^28 = refl
+
+length_9487 : decode 4 [ 0x8f, 0x4a ] ≡ some (9487 , [])
+length_9487 = refl
+
+length_80_00 : decode 4 [ 0x80, 0x00 ] ≡ none
+length_80_00 = refl
+
+-- The largest length is 2 ^ 31 - 1 and the largest tag 2 ^ 32 - 1.
+longest : len.dec [ 0xff, 0xff, 0xff, 0xff, 0x07 ] ≡ some ((2147483647 , refl) , [])
+longest = refl
+
+too_long : len.dec [ 0x80, 0x80, 0x80, 0x80, 0x08 ] ≡ none
+too_long = refl
+
+last_tag : tag.dec [ 0xff, 0xff, 0xff, 0xff, 0x0f ] ≡ some ((4294967295 , refl) , [])
+last_tag = refl
+
+past_last_tag : tag.dec [ 0x80, 0x80, 0x80, 0x80, 0x10 ] ≡ none
+past_last_tag = refl
+
+present : (C (option (u 1))).dec [ 1, 8 ] ≡ some ((true , (8 , refl)) , [])
+present = refl
+
+absent : (C (option (u 1))).dec [ 0 ] ≡ some ((false , tt) , [])
+absent = refl
+
+fixed : (C (array 3 (u 2))).dec [ 1, 0, 2, 0, 3, 0 ] ≡ some (((1 , refl) , ((2 , refl) , ((3 , refl) , tt))) , [])
+fixed = refl
+
+variable : (C (vec (u 2))).dec [ 2, 1, 0, 2, 0 ] ≡ some (((2 , refl) , ((1 , refl) , ((2 , refl) , tt))) , [])
+variable = refl
+
+-- 24 bytes for the ten characters of çå∞≠¢õß∂ƒ∫.
+abbrev symbols : List ℕ
+symbols = [ 0xc3, 0xa7, 0xc3, 0xa5, 0xe2, 0x88, 0x9e, 0xe2, 0x89, 0xa0, 0xc2, 0xa2, 0xc3, 0xb5, 0xc3, 0x9f, 0xe2, 0x88, 0x82, 0xc6, 0x92, 0xe2, 0x88, 0xab ]
+
+abbrev spelling : Option ((C text).Val × List ℕ) → Option (List ℕ)
+spelling none = none
+spelling (some (v , rest)) = some (contents v.0)
+
+symbols_text : spelling ((C text).dec (24 ∷ symbols)) ≡ some symbols
+symbols_text = refl
+
+-- (-1, "diem"): a signed number has the bytes of its two's complement.
+abbrev diem : Ty
+diem = both (u 1) text
+
+tuple : (C diem).enc ((255 , refl) , (((4 , refl) , ((0x64 , refl) , ((0x69 , refl) , ((0x65 , refl) , ((0x6d , refl) , tt))))) , refl))
+  ≡ [ 0xFF, 4, 0x64, 0x69, 0x65, 0x6d ]
+tuple = refl
+
+-- enum E { Variant0(u16), Variant1(u8), Variant2(String) }
+abbrev E : Ty
+E = enum (or (u 2) (or (u 1) (or text end)))
+
+variant_0 : (C E).dec [ 0, 0x40, 0x1F ] ≡ some (((0 , refl) , (8000 , refl)) , [])
+variant_0 = refl
+
+variant_1 : (C E).dec [ 1, 0xFF ] ≡ some (((1 , refl) , (255 , refl)) , [])
+variant_1 = refl
+
+variant_3 : (C E).dec [ 3, 0 ] ≡ none
+variant_3 = refl
+
+-- { e: f, a: b, c: d } is written with its keys in order.
+pairs : (C (map (u 1) (u 1))).enc (((3 , refl) , (((97 , refl) , (98 , refl)) , (((99 , refl) , (100 , refl)) , (((101 , refl) , (102 , refl)) , tt)))) , refl)
+  ≡ [ 3, 97, 98, 99, 100, 101, 102 ]
+pairs = refl
+
+pairs_out_of_order : (C (map (u 1) (u 1))).dec [ 2, 99, 100, 97, 98 ] ≡ none
+pairs_out_of_order = refl
+
+pairs_twice : (C (map (u 1) (u 1))).dec [ 2, 97, 98, 97, 98 ] ≡ none
+pairs_twice = refl

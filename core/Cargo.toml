@@ -1,0 +1,6 @@
+[package]
+name = "bcs-core"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "BCS validator with no recursion, no allocator and no unsafe code. The part that will be ported to Rattle and proved."
