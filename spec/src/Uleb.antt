@@ -1,0 +1,72 @@
+-- ULEB128 as BCS uses it for lengths and enum tags: seven bits a byte, lowest first, shortest form only.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from bcs.Codec use Codec, Read, checked
+from native.Bool use ltb
+from std.Bool use Bool, So, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- Put the low seven bits of `b` under the number that the later bytes hold.
+-- That number can't be zero: then the last byte would add nothing, and a shorter form would exist.
+abbrev pub under : ℕ → Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+under b none = none
+under b (some (zero , rest)) = none
+under b (some (suc n , rest)) = some ((b - 128) + 128 * suc n , rest)
+
+-- `k` is how many more bytes may follow the first.
+abbrev pub decode : ℕ → List ℕ → Option (ℕ × List ℕ)
+decode k [] = none
+decode zero (b ∷ bs) = cond (ltb b 128) (some (b , bs)) none
+decode (suc k) (b ∷ bs) = cond (ltb b 128) (some (b , bs)) (cond (ltb b 256) (under b (decode k bs)) none)
+
+abbrev pub encode : ℕ → ℕ → List ℕ
+encode zero n = n ∷ []
+encode (suc k) n = cond (ltb n 128) (n ∷ []) ((128 + n % 128) ∷ encode k (n / 128))
+
+pub encode_decode : (k n : ℕ) (rest : List ℕ) → n < 128 ^ suc k → decode k (encode k n ++ rest) ≡ some (n , rest)
+encode_decode zero n rest h = grind_qf
+encode_decode (suc k) n rest h = grind_qf (encode_decode k (n / 128) rest)
+
+pieces : (b n : ℕ) → 128 ≤ b → b < 256 → (128 + ((b - 128) + 128 * suc n) % 128 ≡ b) × (((b - 128) + 128 * suc n) / 128 ≡ suc n)
+pieces b n h g = (omega , omega)
+
+read_under : (k b : ℕ) (bs : List ℕ) (d : Option (ℕ × List ℕ)) → 128 ≤ b → b < 256
+    → Read (encode k) bs d → Read (encode (suc k)) (b ∷ bs) (under b d)
+read_under k b bs none h g r = tt
+read_under k b bs (some (zero , rest)) h g r = tt
+read_under k b bs (some (suc n , rest)) h g r =
+  let p : (128 + ((b - 128) + 128 * suc n) % 128 ≡ b) × (((b - 128) + 128 * suc n) / 128 ≡ suc n) = pieces b n h g in
+  let big : ltb ((b - 128) + 128 * suc n) 128 ≡ false = grind in
+  rw (big, p.0, p.1, r) refl
+
+read_last : (b : ℕ) (bs : List ℕ) (t : Bool) → ltb b 128 ≡ t → Read (encode zero) (b ∷ bs) (cond t (some (b , bs)) none)
+read_last b bs true e = refl
+read_last b bs false e = tt
+
+read_more : (k b : ℕ) (bs : List ℕ) (t u : Bool) → ltb b 128 ≡ t → ltb b 256 ≡ u → Read (encode k) bs (decode k bs)
+    → Read (encode (suc k)) (b ∷ bs) (cond t (some (b , bs)) (cond u (under b (decode k bs)) none))
+read_more k b bs true u e f r = rw e refl
+read_more k b bs false false e f r = tt
+read_more k b bs false true e f r = read_under k b bs (decode k bs) grind grind r
+
+pub decode_encode : (k : ℕ) (bs : List ℕ) → Read (encode k) bs (decode k bs)
+decode_encode zero [] = tt
+decode_encode (suc k) [] = tt
+decode_encode zero (b ∷ bs) = read_last b bs (ltb b 128) refl
+decode_encode (suc k) (b ∷ bs) = read_more k b bs (ltb b 128) (ltb b 256) refl refl (decode_encode k bs)
+
+pub encode_decode_below : (limit : ℕ) → limit ≤ 128 ^ 5 → (n : ℕ) (rest : List ℕ) → So (ltb n limit)
+    → decode 4 (encode 4 n ++ rest) ≡ some (n , rest)
+encode_decode_below limit h n rest g = encode_decode 4 n rest grind
+
+-- Numbers below a limit that five bytes have room for.
+abbrev pub below : (limit : ℕ) → limit ≤ 128 ^ 5 → Codec
+below limit h = checked (λ n. ltb n limit) (encode 4) (decode 4) (encode_decode_below limit h) (decode_encode 4)
+
+-- BCS allows lengths up to 2 ^ 31 - 1, and tags up to 2 ^ 32 - 1.
+abbrev pub len : Codec
+len = below (2 ^ 31) omega
+
+abbrev pub tag : Codec
+tag = below (2 ^ 32) omega

@@ -1,0 +1,333 @@
+-- What a Sui transaction is made of: Mysten's own type list, with exact digests.
+-- Written by `cargo run --release -p bcs-lab --bin spec`; don't edit.
+from Prim.Native.Nat use suc, zero, ℕ
+from bcs.Types use Ty, array, bool, both, end, enum, map, name, option, or, sized, text, u, unit, vec
+from std.List use List, [], ◌∷◌
+
+abbrev pub AccountAddress : Ty
+AccountAddress = name 0
+
+abbrev pub ActiveJwk : Ty
+ActiveJwk = name 1
+
+abbrev pub AdditionalConsensusStateDigest : Ty
+AdditionalConsensusStateDigest = name 2
+
+abbrev pub AllowedProposers : Ty
+AllowedProposers = name 3
+
+abbrev pub Argument : Ty
+Argument = name 4
+
+abbrev pub AuthenticatorStateExpire : Ty
+AuthenticatorStateExpire = name 5
+
+abbrev pub AuthenticatorStateUpdate : Ty
+AuthenticatorStateUpdate = name 6
+
+abbrev pub AuthorityPublicKeyBytes : Ty
+AuthorityPublicKeyBytes = name 7
+
+abbrev pub CallArg : Ty
+CallArg = name 8
+
+abbrev pub ChainIdentifier : Ty
+ChainIdentifier = name 9
+
+abbrev pub ChangeEpoch : Ty
+ChangeEpoch = name 10
+
+abbrev pub CheckpointDigest : Ty
+CheckpointDigest = name 11
+
+abbrev pub Command : Ty
+Command = name 12
+
+abbrev pub ConsensusCommitDigest : Ty
+ConsensusCommitDigest = name 13
+
+abbrev pub ConsensusCommitPrologue : Ty
+ConsensusCommitPrologue = name 14
+
+abbrev pub ConsensusCommitPrologueV2 : Ty
+ConsensusCommitPrologueV2 = name 15
+
+abbrev pub ConsensusCommitPrologueV3 : Ty
+ConsensusCommitPrologueV3 = name 16
+
+abbrev pub ConsensusCommitPrologueV4 : Ty
+ConsensusCommitPrologueV4 = name 17
+
+abbrev pub ConsensusDeterminedVersionAssignments : Ty
+ConsensusDeterminedVersionAssignments = name 18
+
+abbrev pub Data : Ty
+Data = name 19
+
+abbrev pub Digest : Ty
+Digest = name 20
+
+abbrev pub Duration : Ty
+Duration = name 21
+
+abbrev pub EndOfEpochTransactionKind : Ty
+EndOfEpochTransactionKind = name 22
+
+abbrev pub ExecutionTimeObservationKey : Ty
+ExecutionTimeObservationKey = name 23
+
+abbrev pub FundsWithdrawalArg : Ty
+FundsWithdrawalArg = name 24
+
+abbrev pub GasData : Ty
+GasData = name 25
+
+abbrev pub GenesisObject : Ty
+GenesisObject = name 26
+
+abbrev pub GenesisTransaction : Ty
+GenesisTransaction = name 27
+
+abbrev pub JWK : Ty
+JWK = name 28
+
+abbrev pub JwkId : Ty
+JwkId = name 29
+
+abbrev pub MoveObject : Ty
+MoveObject = name 30
+
+abbrev pub MoveObjectType : Ty
+MoveObjectType = name 31
+
+abbrev pub MoveObjectType_ : Ty
+MoveObjectType_ = name 32
+
+abbrev pub MovePackage : Ty
+MovePackage = name 33
+
+abbrev pub ObjectArg : Ty
+ObjectArg = name 34
+
+abbrev pub ObjectDigest : Ty
+ObjectDigest = name 35
+
+abbrev pub ObjectID : Ty
+ObjectID = name 36
+
+abbrev pub Owner : Ty
+Owner = name 37
+
+abbrev pub ProgrammableMoveCall : Ty
+ProgrammableMoveCall = name 38
+
+abbrev pub ProgrammableTransaction : Ty
+ProgrammableTransaction = name 39
+
+abbrev pub ProtocolVersion : Ty
+ProtocolVersion = name 40
+
+abbrev pub RandomnessRound : Ty
+RandomnessRound = name 41
+
+abbrev pub RandomnessStateUpdate : Ty
+RandomnessStateUpdate = name 42
+
+abbrev pub RawPartySerde : Ty
+RawPartySerde = name 43
+
+abbrev pub Reservation : Ty
+Reservation = name 44
+
+abbrev pub SequenceNumber : Ty
+SequenceNumber = name 45
+
+abbrev pub SharedObjectMutability : Ty
+SharedObjectMutability = name 46
+
+abbrev pub StoredExecutionTimeObservations : Ty
+StoredExecutionTimeObservations = name 47
+
+abbrev pub StructInput : Ty
+StructInput = name 48
+
+abbrev pub StructTag : Ty
+StructTag = name 49
+
+abbrev pub SuiAddress : Ty
+SuiAddress = name 50
+
+abbrev pub TransactionData : Ty
+TransactionData = name 51
+
+abbrev pub TransactionDataV1 : Ty
+TransactionDataV1 = name 52
+
+abbrev pub TransactionDigest : Ty
+TransactionDigest = name 53
+
+abbrev pub TransactionExpiration : Ty
+TransactionExpiration = name 54
+
+abbrev pub TransactionKind : Ty
+TransactionKind = name 55
+
+abbrev pub TypeInput : Ty
+TypeInput = name 56
+
+abbrev pub TypeOrigin : Ty
+TypeOrigin = name 57
+
+abbrev pub TypeTag : Ty
+TypeTag = name 58
+
+abbrev pub UpgradeInfo : Ty
+UpgradeInfo = name 59
+
+abbrev pub WithdrawFrom : Ty
+WithdrawFrom = name 60
+
+abbrev pub WithdrawalTypeArg : Ty
+WithdrawalTypeArg = name 61
+
+abbrev pub WriteAccumulatorStorageCost : Ty
+WriteAccumulatorStorageCost = name 62
+
+abbrev bodies : List Ty
+bodies =
+  -- AccountAddress
+  (array 32 (u 1)) ∷
+  -- ActiveJwk
+  (both JwkId (both JWK (u 8))) ∷
+  -- AdditionalConsensusStateDigest
+  (Digest) ∷
+  -- AllowedProposers
+  (both (u 8) (vec (u 4))) ∷
+  -- Argument
+  (enum (or unit (or (u 2) (or (u 2) (or (both (u 2) (u 2)) end))))) ∷
+  -- AuthenticatorStateExpire
+  (both (u 8) SequenceNumber) ∷
+  -- AuthenticatorStateUpdate
+  (both (u 8) (both (u 8) (both (vec ActiveJwk) SequenceNumber))) ∷
+  -- AuthorityPublicKeyBytes
+  (vec (u 1)) ∷
+  -- CallArg
+  (enum (or (vec (u 1)) (or ObjectArg (or FundsWithdrawalArg end)))) ∷
+  -- ChainIdentifier
+  (CheckpointDigest) ∷
+  -- ChangeEpoch
+  (both (u 8) (both ProtocolVersion (both (u 8) (both (u 8) (both (u 8) (both (u 8) (both (u 8) (vec (both SequenceNumber (both (vec (vec (u 1))) (vec ObjectID))))))))))) ∷
+  -- CheckpointDigest
+  (Digest) ∷
+  -- Command
+  (enum (or ProgrammableMoveCall (or (both (vec Argument) Argument) (or (both Argument (vec Argument)) (or (both Argument (vec Argument)) (or (both (vec (vec (u 1))) (vec ObjectID)) (or (both (option TypeInput) (vec Argument)) (or (both (vec (vec (u 1))) (both (vec ObjectID) (both ObjectID Argument))) end)))))))) ∷
+  -- ConsensusCommitDigest
+  (Digest) ∷
+  -- ConsensusCommitPrologue
+  (both (u 8) (both (u 8) (u 8))) ∷
+  -- ConsensusCommitPrologueV2
+  (both (u 8) (both (u 8) (both (u 8) ConsensusCommitDigest))) ∷
+  -- ConsensusCommitPrologueV3
+  (both (u 8) (both (u 8) (both (option (u 8)) (both (u 8) (both ConsensusCommitDigest ConsensusDeterminedVersionAssignments))))) ∷
+  -- ConsensusCommitPrologueV4
+  (both (u 8) (both (u 8) (both (option (u 8)) (both (u 8) (both ConsensusCommitDigest (both ConsensusDeterminedVersionAssignments AdditionalConsensusStateDigest)))))) ∷
+  -- ConsensusDeterminedVersionAssignments
+  (enum (or (vec (both TransactionDigest (vec (both ObjectID SequenceNumber)))) (or (vec (both TransactionDigest (vec (both (both ObjectID SequenceNumber) SequenceNumber)))) end))) ∷
+  -- Data
+  (enum (or MoveObject (or MovePackage end))) ∷
+  -- Digest
+  (sized 32) ∷
+  -- Duration
+  (both (u 8) (u 4)) ∷
+  -- EndOfEpochTransactionKind
+  (enum (or ChangeEpoch (or unit (or AuthenticatorStateExpire (or unit (or unit (or ChainIdentifier (or SequenceNumber (or StoredExecutionTimeObservations (or unit (or unit (or unit (or unit (or WriteAccumulatorStorageCost (or unit (or unit end)))))))))))))))) ∷
+  -- ExecutionTimeObservationKey
+  (enum (or (both ObjectID (both text (both text (vec TypeInput)))) (or unit (or unit (or unit (or unit (or unit (or unit end)))))))) ∷
+  -- FundsWithdrawalArg
+  (both Reservation (both WithdrawalTypeArg WithdrawFrom)) ∷
+  -- GasData
+  (both (vec (both ObjectID (both SequenceNumber ObjectDigest))) (both SuiAddress (both (u 8) (u 8)))) ∷
+  -- GenesisObject
+  (enum (or (both Data Owner) end)) ∷
+  -- GenesisTransaction
+  (vec GenesisObject) ∷
+  -- JWK
+  (both text (both text (both text text))) ∷
+  -- JwkId
+  (both text text) ∷
+  -- MoveObject
+  (both MoveObjectType (both bool (both SequenceNumber (vec (u 1))))) ∷
+  -- MoveObjectType
+  (MoveObjectType_) ∷
+  -- MoveObjectType_
+  (enum (or StructTag (or unit (or unit (or TypeTag (or unit (or TypeTag end))))))) ∷
+  -- MovePackage
+  (both ObjectID (both SequenceNumber (both (map text (vec (u 1))) (both (vec TypeOrigin) (map ObjectID UpgradeInfo))))) ∷
+  -- ObjectArg
+  (enum (or (both ObjectID (both SequenceNumber ObjectDigest)) (or (both ObjectID (both SequenceNumber SharedObjectMutability)) (or (both ObjectID (both SequenceNumber ObjectDigest)) end)))) ∷
+  -- ObjectDigest
+  (Digest) ∷
+  -- ObjectID
+  (AccountAddress) ∷
+  -- Owner
+  (enum (or SuiAddress (or SuiAddress (or SequenceNumber (or unit (or (both SequenceNumber SuiAddress) (or (both SequenceNumber RawPartySerde) end))))))) ∷
+  -- ProgrammableMoveCall
+  (both ObjectID (both text (both text (both (vec TypeInput) (vec Argument))))) ∷
+  -- ProgrammableTransaction
+  (both (vec CallArg) (vec Command)) ∷
+  -- ProtocolVersion
+  (u 8) ∷
+  -- RandomnessRound
+  (u 8) ∷
+  -- RandomnessStateUpdate
+  (both (u 8) (both RandomnessRound (both (vec (u 1)) SequenceNumber))) ∷
+  -- RawPartySerde
+  (both (u 8) (vec (both SuiAddress (u 8)))) ∷
+  -- Reservation
+  (enum (or (u 8) end)) ∷
+  -- SequenceNumber
+  (u 8) ∷
+  -- SharedObjectMutability
+  (enum (or unit (or unit (or unit end)))) ∷
+  -- StoredExecutionTimeObservations
+  (enum (or (vec (both ExecutionTimeObservationKey (vec (both AuthorityPublicKeyBytes Duration)))) end)) ∷
+  -- StructInput
+  (both AccountAddress (both text (both text (vec TypeInput)))) ∷
+  -- StructTag
+  (both AccountAddress (both text (both text (vec TypeTag)))) ∷
+  -- SuiAddress
+  (array 32 (u 1)) ∷
+  -- TransactionData
+  (enum (or TransactionDataV1 end)) ∷
+  -- TransactionDataV1
+  (both TransactionKind (both SuiAddress (both GasData TransactionExpiration))) ∷
+  -- TransactionDigest
+  (Digest) ∷
+  -- TransactionExpiration
+  (enum (or unit (or (u 8) (or (both (option (u 8)) (both (option (u 8)) (both (option (u 8)) (both (option (u 8)) (both ChainIdentifier (u 4)))))) (or (both (option (u 8)) (both (option (u 8)) (both (option (u 8)) (both (option (u 8)) (both ChainIdentifier (both (u 4) (option AllowedProposers))))))) end))))) ∷
+  -- TransactionKind
+  (enum (or ProgrammableTransaction (or ChangeEpoch (or GenesisTransaction (or ConsensusCommitPrologue (or AuthenticatorStateUpdate (or (vec EndOfEpochTransactionKind) (or RandomnessStateUpdate (or ConsensusCommitPrologueV2 (or ConsensusCommitPrologueV3 (or ConsensusCommitPrologueV4 (or ProgrammableTransaction end)))))))))))) ∷
+  -- TypeInput
+  (enum (or unit (or unit (or unit (or unit (or unit (or unit (or TypeInput (or StructInput (or unit (or unit (or unit end)))))))))))) ∷
+  -- TypeOrigin
+  (both text (both text ObjectID)) ∷
+  -- TypeTag
+  (enum (or unit (or unit (or unit (or unit (or unit (or unit (or TypeTag (or StructTag (or unit (or unit (or unit end)))))))))))) ∷
+  -- UpgradeInfo
+  (both ObjectID SequenceNumber) ∷
+  -- WithdrawFrom
+  (enum (or unit (or unit (or (both SuiAddress ObjectID) (or (both SuiAddress ObjectID) end))))) ∷
+  -- WithdrawalTypeArg
+  (enum (or TypeTag end)) ∷
+  -- WriteAccumulatorStorageCost
+  (u 8) ∷
+  []
+
+abbrev pub pick : List Ty → ℕ → Ty
+pick [] i = enum end
+pick (t ∷ ts) zero = t
+pick (t ∷ ts) (suc i) = pick ts i
+
+-- What each name stands for. A number that names nothing has no values.
+abbrev pub names : ℕ → Ty
+names = pick bodies

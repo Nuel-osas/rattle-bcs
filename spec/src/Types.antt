@@ -1,0 +1,92 @@
+-- The types of BCS, and what each one's bytes are.
+from Prim.Native.Nat use suc, zero, ℕ
+from bcs.Codec use Codec, dep, empty, flag, items, never, rep, such, uint
+from bcs.Text use utf8
+from bcs.Uleb use len, tag
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+mutual
+  pub data Ty : Type 0 where
+    bool : Ty
+    -- An unsigned number of `n` bytes: `u 8` is u64. A signed one has the bytes of its two's complement.
+    u : ℕ → Ty
+    -- UTF-8 text.
+    text : Ty
+    -- A byte string that is always `n` long, and still says so.
+    sized : ℕ → Ty
+    -- Exactly `n` items, with no length in front.
+    array : ℕ → Ty → Ty
+    vec : Ty → Ty
+    option : Ty → Ty
+    map : Ty → Ty → Ty
+    -- Fields, one after another.
+    unit : Ty
+    both : Ty → Ty → Ty
+    -- One of several variants.
+    enum : Alts → Ty
+    -- A struct or an enum by its number in the list of names. This is where BCS counts depth.
+    name : ℕ → Ty
+
+  pub data Alts : Type 0 where
+    end : Alts
+    or : Ty → Alts → Alts
+
+-- Byte strings in dictionary order.
+abbrev pub before : List ℕ → List ℕ → Bool
+before a [] = false
+before [] (y ∷ ys) = true
+before (x ∷ xs) (y ∷ ys) = cond (ltb x y) true (eqb x y && before xs ys)
+
+abbrev pub rising : List (List ℕ) → Bool
+rising [] = true
+rising (k ∷ []) = true
+rising (k ∷ l ∷ ls) = before k l && rising (l ∷ ls)
+
+abbrev pub vec_of : Codec → Codec
+vec_of A = dep len (λ n. rep n.0 A)
+
+abbrev pub byte : Codec
+byte = uint 1
+
+abbrev pub numbers : List byte.Val → List ℕ
+numbers [] = []
+numbers (b ∷ bs) = b.0 ∷ numbers bs
+
+abbrev pub contents : (vec_of byte).Val → List ℕ
+contents v = numbers (items byte v.0.0 v.1)
+
+abbrev pub first_parts : (K V : Codec) → List (dep K λ _. V).Val → List (List ℕ)
+first_parts K V [] = []
+first_parts K V (e ∷ es) = K.enc e.0 ∷ first_parts K V es
+
+abbrev pub keys : (K V : Codec) → (vec_of (dep K λ _. V)).Val → List (List ℕ)
+keys K V m = first_parts K V (items (dep K λ _. V) m.0.0 m.1)
+
+-- `N` is what each name stands for.
+mod _ (N : ℕ → Codec) where
+  abbrev mutual
+    pub codec_by : Ty → Codec
+    codec_by bool = flag
+    codec_by (u n) = uint n
+    codec_by text = such (vec_of byte) (λ v. utf8 (contents v))
+    codec_by (sized n) = such (vec_of byte) (λ v. eqb v.0.0 n)
+    codec_by (array n t) = rep n (codec_by t)
+    codec_by (vec t) = vec_of (codec_by t)
+    codec_by (option t) = dep flag (λ b. cond b (codec_by t) empty)
+    codec_by (map k v) = such (vec_of (dep (codec_by k) λ _. codec_by v)) (λ m. rising (keys (codec_by k) (codec_by v) m))
+    codec_by unit = empty
+    codec_by (both s t) = dep (codec_by s) (λ _. codec_by t)
+    codec_by (enum ts) = dep tag (λ i. variant ts i.0)
+    codec_by (name i) = N i
+
+    pub variant : Alts → ℕ → Codec
+    variant end i = never
+    variant (or t ts) zero = codec_by t
+    variant (or t ts) (suc i) = variant ts i
+
+-- `names` says what each name stands for, and `depth` how many containers may still be entered.
+abbrev pub codec : (ℕ → Ty) → ℕ → Ty → Codec
+codec names zero = codec_by (λ _. never)
+codec names (suc depth) = codec_by (λ i. codec names depth (names i))

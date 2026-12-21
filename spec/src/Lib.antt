@@ -1,0 +1,79 @@
+-- BCS, the byte format of Sui transactions: what it is, and the proof that a value has exactly one encoding.
+--
+-- To know what is claimed, read `Ty` and `codec` in Types, `Codec` in Codec, `encode` in Uleb and `write` in Text,
+-- and then the statements below. The proofs are the checker's business.
+pub mod Codec
+pub mod Examples
+pub mod Sui
+pub mod Text
+pub mod Types
+pub mod Uleb
+
+from Codec use Read
+from Prim.Native.Nat use ℕ
+from Types use Ty, codec
+from std.Bool use Bool, false, true, true≢false
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- For any types, named or not, recursive or not, and any limit on depth:
+mod _ (names : ℕ → Ty) (depth : ℕ) (t : Ty) where
+  -- The values of the type `t`,
+  abbrev pub Value : Type 0
+  Value = (codec names depth t).Val
+
+  -- the bytes of a value,
+  abbrev pub encode : Value → List ℕ
+  encode = (codec names depth t).enc
+
+  -- and the value at the front of some bytes, with the bytes that follow it.
+  abbrev pub decode : List ℕ → Option (Value × List ℕ)
+  decode = (codec names depth t).dec
+
+  -- 1. Decoding undoes encoding.
+  pub round_trip : (v : Value) (rest : List ℕ) → decode (encode v ++ rest) ≡ some (v , rest)
+  round_trip = (codec names depth t).round
+
+  read : (bs : List ℕ) (v : Value) (rest : List ℕ) (d : Option (Value × List ℕ)) → d ≡ some (v , rest)
+      → Read encode bs d → bs ≡ encode v ++ rest
+  read bs v rest d e r = rw e at r
+
+  -- 2. Encoding undoes decoding: what is accepted is the value's own encoding, to the byte.
+  pub one_form : (bs : List ℕ) (v : Value) (rest : List ℕ) → decode bs ≡ some (v , rest) → bs ≡ encode v ++ rest
+  one_form bs v rest e = read bs v rest (decode bs) e ((codec names depth t).only bs)
+
+  -- 3. So two byte strings never mean the same value,
+  pub same_bytes : (bs cs : List ℕ) (v : Value) → decode bs ≡ some (v , []) → decode cs ≡ some (v , []) → bs ≡ cs
+  same_bytes bs cs v p q = one_form bs v [] p ∙ sym (one_form cs v [] q)
+
+  alone : (v : Value) → decode (encode v) ≡ some (v , [])
+  alone v = rw append-nil at (round_trip v [])
+
+  value_or : Value → Option (Value × List ℕ) → Value
+  value_or v none = v
+  value_or v (some r) = r.0
+
+  -- and two values never share their bytes.
+  pub same_value : (v w : Value) → encode v ≡ encode w → v ≡ w
+  unfolding value_or
+  same_value v w e = ap (value_or v) (sym (alone v) ∙ ap decode e ∙ alone w)
+
+  abbrev pub whole : Option (Value × List ℕ) → Bool
+  whole none = false
+  whole (some (v , [])) = true
+  whole (some (v , b ∷ bs)) = false
+
+  -- What a validator has to answer.
+  abbrev pub accepts : List ℕ → Bool
+  accepts bs = whole (decode bs)
+
+  -- 4. It answers yes exactly for the encodings of values.
+  pub accepts_iff : (bs : List ℕ) → (accepts bs ≡ true) ↔ ((v : Value) × (bs ≡ encode v))
+  accepts_iff bs = (yes_then (decode bs) refl, λ p. rw (p.1, alone p.0) refl)
+    where
+      yes_then : (d : Option (Value × List ℕ)) → decode bs ≡ d → whole d ≡ true → (v : Value) × (bs ≡ encode v)
+      yes_then none e h = absurd (true≢false (sym h))
+      yes_then (some (v , [])) e h = (v , one_form bs v [] e ∙ append-nil (encode v))
+      yes_then (some (v , b ∷ r)) e h = absurd (true≢false (sym h))

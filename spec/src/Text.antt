@@ -1,0 +1,142 @@
+-- UTF-8, one character at a time. `write` is the definition; the rest is shown to agree with it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from bcs.Codec use Codec, Read, checked
+from native.Bool use leb, ltb
+from std.Bool use Bool, So, cond, false, true, true≢false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from native.List use length, length-append
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- Unicode's characters: the code points up to 10FFFF, less the surrogates D800 to DFFF.
+abbrev pub scalar : ℕ → Bool
+scalar c = ltb c 0xD800 || (leb 0xE000 c && ltb c 0x110000)
+
+abbrev pub write : ℕ → List ℕ
+write c =
+  cond (ltb c 0x80) (c ∷ [])
+    (cond (ltb c 0x800) ((192 + c / 64) ∷ (128 + c % 64) ∷ [])
+      (cond (ltb c 0x10000) ((224 + c / 4096) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])
+        ((240 + c / 262144) ∷ (128 + c / 4096 % 64) ∷ (128 + c / 64 % 64) ∷ (128 + c % 64) ∷ [])))
+
+-- A byte that continues a character.
+abbrev pub more : ℕ → Bool
+more b = leb 128 b && ltb b 192
+
+abbrev pub two : ℕ → List ℕ → Option (ℕ × List ℕ)
+two a (b ∷ rest) =
+  let c : ℕ = (a - 192) * 64 + (b - 128) in
+  cond (more b && leb 0x80 c) (some (c , rest)) none
+two a [] = none
+
+abbrev pub three : ℕ → List ℕ → Option (ℕ × List ℕ)
+three a (b ∷ c ∷ rest) =
+  let v : ℕ = (a - 224) * 4096 + (b - 128) * 64 + (c - 128) in
+  cond (more b && more c && leb 0x800 v) (some (v , rest)) none
+three a _ = none
+
+abbrev pub four : ℕ → List ℕ → Option (ℕ × List ℕ)
+four a (b ∷ c ∷ d ∷ rest) =
+  let v : ℕ = (a - 240) * 262144 + (b - 128) * 4096 + (c - 128) * 64 + (d - 128) in
+  cond (more b && more c && more d && leb 0x10000 v) (some (v , rest)) none
+four a _ = none
+
+abbrev pub read : List ℕ → Option (ℕ × List ℕ)
+read [] = none
+read (a ∷ bs) =
+  cond (ltb a 128) (some (a , bs)) (cond (ltb a 192) none (cond (ltb a 224) (two a bs) (cond (ltb a 240) (three a bs) (cond (ltb a 248) (four a bs) none))))
+
+pub read_write : (c : ℕ) (rest : List ℕ) → So (scalar c) → read (write c ++ rest) ≡ some (c , rest)
+read_write c rest h = grind_qf
+
+-- The other way round: what `read` takes is what `write` gives for the character that it found.
+kept : (bs : List ℕ) (v : ℕ) (rest : List ℕ) (t : Bool) → (t ≡ true → bs ≡ write v ++ rest)
+    → Read write bs (cond t (some (v , rest)) none)
+kept bs v rest true h = h refl
+kept bs v rest false h = tt
+
+read_two : (a : ℕ) (bs : List ℕ) → 192 ≤ a → a < 224 → Read write (a ∷ bs) (two a bs)
+read_two a [] h g = tt
+read_two a (b ∷ rest) h g = kept (a ∷ b ∷ rest) _ rest _ λ e. grind_qf
+
+read_three : (a : ℕ) (bs : List ℕ) → 224 ≤ a → a < 240 → Read write (a ∷ bs) (three a bs)
+read_three a (b ∷ c ∷ rest) h g = kept (a ∷ b ∷ c ∷ rest) _ rest _ λ e. grind_qf
+read_three a [] h g = tt
+read_three a (b ∷ []) h g = tt
+
+read_four : (a : ℕ) (bs : List ℕ) → 240 ≤ a → a < 248 → Read write (a ∷ bs) (four a bs)
+read_four a (b ∷ c ∷ d ∷ rest) h g = kept (a ∷ b ∷ c ∷ d ∷ rest) _ rest _ λ e. grind_qf
+read_four a [] h g = tt
+read_four a (b ∷ []) h g = tt
+read_four a (b ∷ c ∷ []) h g = tt
+
+-- One test of a ladder.
+rung : (bs : List ℕ) (x y : Option (ℕ × List ℕ)) (t : Bool) → (t ≡ true → Read write bs x) → (t ≡ false → Read write bs y)
+    → Read write bs (cond t x y)
+rung bs x y true h g = h refl
+rung bs x y false h g = g refl
+
+pub write_read : (bs : List ℕ) → Read write bs (read bs)
+write_read [] = tt
+write_read (a ∷ bs) =
+  rung _ _ _ (ltb a 128) (λ e. grind_qf) λ e₁.
+  rung _ _ _ (ltb a 192) (λ e. tt) λ e₂.
+  rung _ _ _ (ltb a 224) (λ e. read_two a bs grind grind) λ e₃.
+  rung _ _ _ (ltb a 240) (λ e. read_three a bs grind grind) λ e₄.
+  rung _ _ _ (ltb a 248) (λ e. read_four a bs grind grind) λ e₅. tt
+
+abbrev pub char : Codec
+char = checked scalar write read read_write write_read
+
+-- Whether the bytes are characters, one after another. `n` bounds their number.
+abbrev pub chars : ℕ → List ℕ → Bool
+chars n [] = true
+chars zero (b ∷ bs) = false
+chars (suc n) (b ∷ bs) = elim (char.dec (b ∷ bs)) [ none ↦ false | some r ↦ chars n r.1 ]
+
+abbrev pub utf8 : List ℕ → Bool
+utf8 bs = chars (length bs) bs
+
+-- A text as UTF-8.
+abbrev pub spell : List char.Val → List ℕ
+spell [] = []
+spell (c ∷ cs) = write c.0 ++ spell cs
+
+Spelled : List ℕ → Type 0
+Spelled bs = (cs : List char.Val) × (bs ≡ spell cs)
+
+chars_only : (n : ℕ) (bs : List ℕ) → chars n bs ≡ true → Spelled bs
+unfolding Spelled
+chars_only n [] h = ([] , refl)
+chars_only zero (b ∷ bs) h = absurd (true≢false (sym h))
+chars_only (suc n) (b ∷ bs) h = after (chars_only n) (char.dec (b ∷ bs)) (char.only (b ∷ bs)) h
+  where
+    after : ((rest : List ℕ) → chars n rest ≡ true → Spelled rest)
+        → (d : Option (char.Val × List ℕ)) → Read char.enc (b ∷ bs) d → elim d [ none ↦ false | some r ↦ chars n r.1 ] ≡ true → Spelled (b ∷ bs)
+    after next none r g = absurd (true≢false (sym g))
+    after next (some (c , rest)) r g = let t : Spelled rest = next rest g in (c ∷ t.0 , rw (← t.1) r)
+
+-- 1. `utf8` takes only text,
+pub utf8_only : (bs : List ℕ) → utf8 bs ≡ true → (cs : List char.Val) × (bs ≡ spell cs)
+unfolding Spelled
+utf8_only bs h = chars_only (length bs) bs h
+
+written : (c : ℕ) → 1 ≤ length (write c)
+written c = grind_qf
+
+chars_step : (n : ℕ) (bs : List ℕ) (c : char.Val) (rest : List ℕ) → 1 ≤ length bs → char.dec bs ≡ some (c , rest)
+    → chars (suc n) bs ≡ chars n rest
+chars_step n [] c rest h e = absurd omega
+chars_step n (b ∷ bs) c rest h e = rw e refl
+
+chars_all : (cs : List char.Val) (n : ℕ) → length (spell cs) ≤ n → chars n (spell cs) ≡ true
+chars_all [] n h = refl
+chars_all (c ∷ cs) zero h = absurd (omega (length-append (write c.0) (spell cs), written c.0))
+chars_all (c ∷ cs) (suc n) h =
+  let size : length (write c.0 ++ spell cs) ≡ length (write c.0) + length (spell cs) = length-append (write c.0) (spell cs) in
+  chars_step n (write c.0 ++ spell cs) c (spell cs) (omega (written c.0)) (char.round c (spell cs))
+    ∙ chars_all cs n (omega (written c.0))
+
+-- 2. and it takes all text.
+pub utf8_all : (cs : List char.Val) → utf8 (spell cs) ≡ true
+utf8_all cs = chars_all cs (length (spell cs)) omega

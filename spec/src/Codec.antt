@@ -1,0 +1,187 @@
+-- A codec is an encoder and a decoder that carry the two proofs which make them one format.
+-- Bytes are numbers here, and every decoder refuses a number over 255.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use ltb
+from std.Bool use Bool, Bool-set, So, cond, false, true, true≢false
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- What a decoder's answer has to mean: the input was the value's own encoding, and then the rest.
+abbrev pub Read : {V : Type 0} → (V → List ℕ) → List ℕ → Option (V × List ℕ) → Type 0
+Read enc bs none = Unit
+Read enc bs (some (v , rest)) = bs ≡ enc v ++ rest
+
+pub record Codec : Type 1 where
+  pub Val : Type 0
+  pub enc : Val → List ℕ
+  pub dec : List ℕ → Option (Val × List ℕ)
+  -- Nothing valid is refused or changed.
+  pub round : (v : Val) (rest : List ℕ) → dec (enc v ++ rest) ≡ some (v , rest)
+  -- Nothing else is accepted.
+  pub only : (bs : List ℕ) → Read enc bs (dec bs)
+
+-- No bytes at all.
+abbrev pub empty : Codec
+empty = record {
+  Val = Unit;
+  enc = λ _. [];
+  dec = λ bs. some (tt , bs);
+  round = λ v rest. refl;
+  only = λ bs. refl }
+
+-- A type with no values: every input is refused.
+abbrev pub never : Codec
+never = record {
+  Val = ⊥;
+  enc = λ v. absurd v;
+  dec = λ _. none;
+  round = λ v. absurd v;
+  only = λ _. tt }
+
+-- One value and then another, whose type may depend on the first.
+mod _ (A : Codec) (B : A.Val → Codec) where
+  abbrev pub Then : Type 0
+  Then = (a : A.Val) × (B a).Val
+
+  abbrev pub then_second : (a : A.Val) → Option ((B a).Val × List ℕ) → Option (Then × List ℕ)
+  then_second a none = none
+  then_second a (some (b , rest)) = some ((a , b) , rest)
+
+  abbrev pub then_first : Option (A.Val × List ℕ) → Option (Then × List ℕ)
+  then_first none = none
+  then_first (some (a , rest)) = then_second a ((B a).dec rest)
+
+  abbrev pub then_enc : Then → List ℕ
+  then_enc p = A.enc p.0 ++ (B p.0).enc p.1
+
+  pub then_round : (p : Then) (rest : List ℕ) → then_first (A.dec (then_enc p ++ rest)) ≡ some (p , rest)
+  then_round (a , b) rest = rw (append_assoc, A.round a ((B a).enc b ++ rest), (B a).round b rest) refl
+
+  only_second : (bs : List ℕ) (a : A.Val) (mid : List ℕ) (d : Option ((B a).Val × List ℕ))
+      → bs ≡ A.enc a ++ mid → Read (B a).enc mid d → Read then_enc bs (then_second a d)
+  only_second bs a mid none p q = tt
+  only_second bs a mid (some (b , rest)) p q = rw (append_assoc, ← q) p
+
+  pub only_first : (bs : List ℕ) (d : Option (A.Val × List ℕ)) → Read A.enc bs d → Read then_enc bs (then_first d)
+  only_first bs none p = tt
+  only_first bs (some (a , mid)) p = only_second bs a mid ((B a).dec mid) p ((B a).only mid)
+
+  abbrev pub dep : Codec
+  dep = record {
+    Val = Then;
+    enc = then_enc;
+    dec = λ bs. then_first (A.dec bs);
+    round = then_round;
+    only = λ bs. only_first bs (A.dec bs) (A.only bs) }
+
+-- Values that pass a test. The two proofs may assume the test.
+mod _ {V : Type 0} (test : V → Bool) (enc' : V → List ℕ) (dec' : List ℕ → Option (V × List ℕ)) where
+  abbrev pub Kept : Type 0
+  Kept = (v : V) × So (test v)
+
+  abbrev pub keep : (v : V) → List ℕ → (b : Bool) → test v ≡ b → Option (Kept × List ℕ)
+  keep v rest true e = some ((v , e) , rest)
+  keep v rest false e = none
+
+  abbrev pub sift : Option (V × List ℕ) → Option (Kept × List ℕ)
+  sift none = none
+  sift (some (v , rest)) = keep v rest (test v) refl
+
+  pub keep_yes : (v : V) (rest : List ℕ) (b : Bool) (e : test v ≡ b) (h : So (test v)) → keep v rest b e ≡ some ((v , h) , rest)
+  keep_yes v rest true e h = λ i. some ((v , Bool-set (test v) true e h i) , rest)
+  keep_yes v rest false e h = absurd (true≢false (sym h ∙ e))
+
+  pub only_keep : (bs : List ℕ) (v : V) (rest : List ℕ) (b : Bool) (e : test v ≡ b)
+      → bs ≡ enc' v ++ rest → Read (λ (k : Kept). enc' k.0) bs (keep v rest b e)
+  only_keep bs v rest true e h = h
+  only_keep bs v rest false e h = tt
+
+  pub only_sift : (bs : List ℕ) (d : Option (V × List ℕ)) → Read enc' bs d → Read (λ (k : Kept). enc' k.0) bs (sift d)
+  only_sift bs none h = tt
+  only_sift bs (some (v , rest)) h = only_keep bs v rest (test v) refl h
+
+  abbrev pub checked : ((v : V) (rest : List ℕ) → So (test v) → dec' (enc' v ++ rest) ≡ some (v , rest))
+      → ((bs : List ℕ) → Read enc' bs (dec' bs)) → Codec
+  checked good sound = record {
+    Val = Kept;
+    enc = λ k. enc' k.0;
+    dec = λ bs. sift (dec' bs);
+    round = λ k rest. rw (good k.0 rest k.1) (keep_yes k.0 rest (test k.0) refl k.1);
+    only = λ bs. only_sift bs (dec' bs) (sound bs) }
+
+-- The values of `A` that pass a test.
+abbrev pub such : (A : Codec) → (A.Val → Bool) → Codec
+such A test = checked test A.enc A.dec (λ v rest _. A.round v rest) A.only
+
+-- `n` values in a row.
+abbrev pub rep : ℕ → Codec → Codec
+rep zero A = empty
+rep (suc n) A = dep A (λ _. rep n A)
+
+abbrev pub items : (A : Codec) (n : ℕ) → (rep n A).Val → List A.Val
+items A zero _ = []
+items A (suc n) p = p.0 ∷ items A n p.1
+
+-- 0 is false and 1 is true.
+abbrev pub flag_dec : List ℕ → Option (Bool × List ℕ)
+flag_dec [] = none
+flag_dec (zero ∷ bs) = some (false , bs)
+flag_dec (suc zero ∷ bs) = some (true , bs)
+flag_dec (suc (suc n) ∷ bs) = none
+
+abbrev pub flag_enc : Bool → List ℕ
+flag_enc b = cond b 1 0 ∷ []
+
+pub flag_round : (b : Bool) (rest : List ℕ) → flag_dec (flag_enc b ++ rest) ≡ some (b , rest)
+flag_round true rest = refl
+flag_round false rest = refl
+
+pub flag_only : (bs : List ℕ) → Read flag_enc bs (flag_dec bs)
+flag_only [] = tt
+flag_only (zero ∷ bs) = refl
+flag_only (suc zero ∷ bs) = refl
+flag_only (suc (suc n) ∷ bs) = tt
+
+abbrev pub flag : Codec
+flag = record { Val = Bool; enc = flag_enc; dec = flag_dec; round = flag_round; only = flag_only }
+
+-- A number below 256 ^ n in `n` bytes, lowest byte first.
+abbrev pub little_enc : ℕ → ℕ → List ℕ
+little_enc zero x = []
+little_enc (suc n) x = x % 256 ∷ little_enc n (x / 256)
+
+abbrev pub above : ℕ → Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+above b none = none
+above b (some (x , rest)) = some (b + 256 * x , rest)
+
+abbrev pub little_dec : ℕ → List ℕ → Option (ℕ × List ℕ)
+little_dec zero bs = some (0 , bs)
+little_dec (suc n) [] = none
+little_dec (suc n) (b ∷ bs) = cond (ltb b 256) (above b (little_dec n bs)) none
+
+pub little_round : (n x : ℕ) (rest : List ℕ) → So (ltb x (256 ^ n)) → little_dec n (little_enc n x ++ rest) ≡ some (x , rest)
+little_round zero x rest h = grind_qf
+little_round (suc n) x rest h =
+  let small : x / 256 < 256 ^ n = grind in
+  grind_qf (little_round n (x / 256) rest grind)
+
+split_byte : (b x : ℕ) → b < 256 → ((b + 256 * x) % 256 ≡ b) × ((b + 256 * x) / 256 ≡ x)
+split_byte b x h = (omega, omega)
+
+only_above : (n b : ℕ) (bs : List ℕ) (d : Option (ℕ × List ℕ)) (t : Bool) → ltb b 256 ≡ t
+    → Read (little_enc n) bs d → Read (little_enc (suc n)) (b ∷ bs) (cond t (above b d) none)
+only_above n b bs none true e h = tt
+only_above n b bs none false e h = tt
+only_above n b bs (some (x , rest)) false e h = tt
+only_above n b bs (some (x , rest)) true e h =
+  let s : ((b + 256 * x) % 256 ≡ b) × ((b + 256 * x) / 256 ≡ x) = split_byte b x grind in
+  rw (s.0, s.1, h) refl
+
+pub little_only : (n : ℕ) (bs : List ℕ) → Read (little_enc n) bs (little_dec n bs)
+little_only zero bs = refl
+little_only (suc n) [] = tt
+little_only (suc n) (b ∷ bs) = only_above n b bs (little_dec n bs) (ltb b 256) refl (little_only n bs)
+
+abbrev pub uint : ℕ → Codec
+uint n = checked (λ x. ltb x (256 ^ n)) (little_enc n) (little_dec n) (little_round n) (little_only n)

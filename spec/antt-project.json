@@ -1,0 +1,5 @@
+{
+  "name": "bcs",
+  "mounts": {"native": "../toolchain/rattle/antt/lib/native", "std": "../toolchain/rattle/antt/lib"},
+  "native-extensions": ["nat"]
+}
