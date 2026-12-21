@@ -1,0 +1,25 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  everything:
+    # x86-64 Linux: the only platform that AnTT's authors vouch for, and the only one where its proved kernel runs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build AnTT at the commit that the README names
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/anthropics/rattle toolchain/rattle
+          cd toolchain/rattle
+          git sparse-checkout set antt
+          git checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          cd antt
+          cargo build --release -p antt -p antt-core
+      - name: Check everything
+        run: ./check.sh
