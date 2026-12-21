@@ -48,6 +48,7 @@ dependencies = [
  "bcs",
  "bcs-core",
  "bcs-schema",
+ "bcs-sui",
  "blake2",
  "bs58",
  "serde",
@@ -63,6 +64,14 @@ dependencies = [
  "bcs-core",
  "serde-reflection",
  "serde_yaml",
+]
+
+[[package]]
+name = "bcs-sui"
+version = "0.0.0"
+dependencies = [
+ "bcs-core",
+ "blake2",
 ]
 
 [[package]]

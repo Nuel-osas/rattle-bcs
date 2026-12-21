@@ -1,0 +1,11 @@
+[package]
+name = "bcs-sui"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.88"
+description = "Reads any field of a Sui transaction from its bytes, without copying them or using the heap."
+
+[dependencies]
+bcs-core = { path = "../core" }
+blake2 = { version = "0.10", default-features = false }
