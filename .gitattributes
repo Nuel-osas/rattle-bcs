@@ -1,0 +1,6 @@
+# Written by `cargo run --release -p bcs-lab --bin spec`. GitHub folds their diffs and leaves them out of the language count.
+sui/src/table.rs        linguist-generated
+spec/src/Sui.antt       linguist-generated
+spec/src/SuiTable.antt  linguist-generated
+# Public mainnet transactions and Mysten's type list.
+lab/data/**             linguist-vendored
