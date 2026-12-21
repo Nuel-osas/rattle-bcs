@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BCS decoder for Sui: architecture</title>
+<style>
+:root{
+  --bg:#f7f8f7; --panel:#fff; --ink:#17201c; --soft:#56615b; --rule:#d9dfdb; --tint:#eef2ef;
+  --proved:#1f7a4d; --proved-bg:#e3f2e9; --tested:#9a5b00; --tested-bg:#fbeed6; --next:#6b7570;
+  --bar:#1f7a4d; --bar2:#a9b3ad; --hit:#ffd35c; --hit-ink:#17201c;
+  --a:#cfe3d8; --b:#dbe4f3; --c:#f1e2cc; --d:#e7dcef;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#111613; --panel:#19201c; --ink:#e8eeea; --soft:#a0aca5; --rule:#2d3731; --tint:#202924;
+  --proved:#6fce9c; --proved-bg:#17382a; --tested:#f0b45a; --tested-bg:#3d2d11; --next:#98a39d;
+  --bar:#4fb884; --bar2:#5c6761; --hit:#ffd35c; --hit-ink:#17201c;
+  --a:#254a38; --b:#283a57; --c:#4c3a20; --d:#43304f; color-scheme:dark;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,"SF Pro Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1120px;margin:0 auto;padding:56px 28px 80px}
+h1{font-size:clamp(32px,4.6vw,50px);line-height:1.08;letter-spacing:-.022em;margin:0 0 16px;font-weight:680;max-width:19ch}
+h2{font-size:26px;letter-spacing:-.012em;line-height:1.2;margin:72px 0 10px;font-weight:660}
+h3{font-size:17px;margin:0 0 4px;font-weight:640}
+p{margin:0 0 14px;max-width:68ch}
+.lead{font-size:20px;color:var(--soft);max-width:62ch}
+code,.m{font-family:var(--mono);font-size:.88em}
+.key{display:flex;flex-wrap:wrap;gap:10px 22px;margin:22px 0 0;font-size:15px;color:var(--soft)}
+.tag{display:inline-block;font-size:13px;font-weight:620;line-height:1;padding:5px 8px;border-radius:5px;white-space:nowrap}
+.proved .tag,.tag.proved{color:var(--proved);background:var(--proved-bg)}
+.tested .tag,.tag.tested{color:var(--tested);background:var(--tested-bg)}
+.next .tag,.tag.next{color:var(--next);background:none;box-shadow:inset 0 0 0 1px var(--next)}
+
+/* diagram */
+.lane{display:grid;grid-template-columns:104px 1fr;gap:18px;padding:22px 0;border-top:1px solid var(--rule)}
+.lane:last-of-type{border-bottom:1px solid var(--rule)}
+.lane>b{font-size:15px;line-height:1.3;padding-top:14px}
+.flow{display:flex;align-items:stretch;gap:0}
+.box{flex:1 1 0;min-width:0;background:var(--panel);border:1.5px solid var(--rule);border-radius:8px;padding:13px 14px;font-size:14.5px;line-height:1.42;color:var(--soft)}
+.box h3{color:var(--ink);font-size:15.5px;line-height:1.25;margin-bottom:5px}
+.box .tag{margin-top:9px}
+.box.proved{border-color:var(--proved)} .box.tested{border-color:var(--tested)} .box.next{border-style:dashed;border-color:var(--next);background:none}
+.arrow{flex:0 0 30px;display:grid;place-items:center;color:var(--soft);font-size:18px}
+.mem{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:12px}
+.mem div{background:var(--tint);border-radius:8px;padding:11px 14px;font-size:14.5px;line-height:1.42;color:var(--soft)}
+.mem strong{color:var(--ink)}
+
+/* the real transaction */
+.strip{display:flex;height:74px;border-radius:7px;overflow:hidden;background:var(--panel);box-shadow:0 0 0 1px var(--rule);margin-top:24px}
+.seg{position:relative;border-right:1px solid var(--bg);overflow:hidden;font-size:13px;line-height:1.25;padding:8px 6px;white-space:nowrap;color:var(--ink)}
+.seg span{display:block;font-family:var(--mono);font-size:11.5px;color:var(--soft);margin-top:3px}
+.seg.a{background:var(--a)} .seg.b{background:var(--b)} .seg.c{background:var(--c)} .seg.d{background:var(--d)} .seg.t{background:var(--soft)}
+.pin{position:relative;height:26px}
+.pin i{position:absolute;top:2px;width:2px;height:14px;background:var(--ink)}
+.pin em{position:absolute;top:0;font:600 13px/18px var(--mono);font-style:normal;padding:0 6px;background:var(--hit);color:var(--hit-ink);border-radius:4px;transform:translateX(-50%)}
+.tape{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;margin-top:8px}
+.slot{font:inherit;text-align:left;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:6px;padding:8px 8px;cursor:pointer;min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
+.slot b{display:block;font:600 14px/1.2 var(--mono)} .slot small{display:block;font-size:12.5px;line-height:1.25;color:var(--soft);margin-top:4px}
+.slot[aria-pressed=true]{background:var(--hit);border-color:var(--hit);color:var(--hit-ink)} .slot[aria-pressed=true] small{color:var(--hit-ink)}
+.slot:focus-visible{outline:3px solid var(--proved);outline-offset:2px}
+.say{min-height:52px;margin:16px 0 0;font-size:16px}
+
+table{border-collapse:collapse;width:100%;font-size:15.5px;line-height:1.45;margin-top:18px}
+th{text-align:left;font-weight:620;font-size:14px;color:var(--soft);padding:0 18px 8px 0;border-bottom:1.5px solid var(--ink)}
+td{vertical-align:top;padding:13px 18px 13px 0;border-bottom:1px solid var(--rule)}
+td:first-child{font-weight:620;width:27%} td.n{font-variant-numeric:tabular-nums}
+.bars{margin-top:22px;display:grid;gap:20px;max-width:900px}
+.bars h3{margin-bottom:8px}
+.row{display:grid;grid-template-columns:250px 1fr;gap:16px;align-items:center;font-size:15px;margin-bottom:6px}
+.row .track{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums;font-weight:600}
+.row .fill{height:20px;border-radius:0 4px 4px 0;background:var(--bar2)} .row .fill.us{background:var(--bar)}
+.note{font-size:15.5px;color:var(--soft)}
+.steps{list-style:none;margin:20px 0 0;padding:0}
+.steps li{display:grid;grid-template-columns:92px 1fr 1fr;gap:20px;padding:15px 0;border-top:1px solid var(--rule);font-size:15.5px;line-height:1.45}
+.steps li:last-child{border-bottom:1px solid var(--rule)}
+.steps li>span:last-child{color:var(--soft)}
+@media (max-width:860px){
+  .lane{grid-template-columns:1fr;gap:4px} .lane>b{padding-top:0;margin-bottom:8px}
+  .flow{flex-direction:column} .arrow{flex-basis:28px;transform:rotate(90deg)}
+  .mem{grid-template-columns:1fr} .tape{grid-template-columns:repeat(3,1fr)}
+  .row{grid-template-columns:1fr;gap:4px} .steps li{grid-template-columns:1fr;gap:6px}
+  .seg{padding:8px 3px;font-size:0} .seg span{font-size:0}
+  .scroll{overflow-x:auto} table{min-width:640px}
+}
+</style>
+</head>
+<body><main>
+
+<h1>A Sui decoder with no heap use, built to be proved</h1>
+<p class="lead">BCS is the byte format of every Sui transaction. This reads one in a single pass, keeps a small index, and never copies the data. The goal is a proof that it accepts exactly the valid bytes.</p>
+<div class="key">
+  <span><span class="tag proved">Proved</span> checked by AnTT, Rattle's proof checker</span>
+  <span><span class="tag tested">Tested</span> works, compared with the official decoders</span>
+  <span><span class="tag next">Next</span> not built yet</span>
+</div>
+
+<h2>How it fits together</h2>
+<p>One small engine runs every type, so the proof only has to be done once.</p>
+
+<div class="lane"><b>Build time</b><div class="flow">
+  <div class="box"><h3>Sui's own type list</h3>Taken from Mysten's repo, so nobody retypes it.</div><div class="arrow">+</div>
+  <div class="box tested"><h3>Exact rules</h3>What the list leaves out. A digest is always 32 bytes, but the list says "any length".<br><span class="tag">Tested</span></div><div class="arrow">→</div>
+  <div class="box tested"><h3>Schema compiler</h3>Merges fixed fields and refuses any type it can't express exactly.<br><span class="tag">Tested</span></div><div class="arrow">→</div>
+  <div class="box proved"><h3>Flat table</h3>5,092 bytes for the whole transaction type. The proof checker confirms that it fits.<br><span class="tag">Proved</span></div>
+</div></div>
+
+<div class="lane"><b>Run time</b><div><div class="flow">
+  <div class="box"><h3>Transaction bytes</h3>Borrowed from the caller. Never copied.</div><div class="arrow">→</div>
+  <div class="box tested"><h3>One-pass check</h3>Follows the table. No recursion, no allocator, no unsafe code.<br><span class="tag">Tested</span></div><div class="arrow">→</div>
+  <div class="box tested"><h3>Reader</h3>Gives any field straight from the bytes. No copy, no heap.<br><span class="tag">Tested</span></div><div class="arrow">→</div>
+  <div class="box tested"><h3>Digest</h3>Hashes the same bytes. No re-encoding.<br><span class="tag">Tested</span></div>
+</div>
+<div class="mem">
+  <div><strong>Input:</strong> read only, owned by the caller</div>
+  <div><strong>Frames:</strong> 16 bytes each, at most 5 used on real transactions</div>
+  <div><strong>Tape:</strong> the index, 128 bytes for a typical transaction</div>
+</div></div></div>
+
+<div class="lane"><b>Proof</b><div class="flow">
+  <div class="box proved"><h3>Length numbers</h3>Decoding undoes encoding, and each number has one valid form.<br><span class="tag">Proved</span></div><div class="arrow">→</div>
+  <div class="box proved"><h3>Every BCS type</h3>The same two facts for structs, enums, vectors, options, strings and maps.<br><span class="tag">Proved</span></div><div class="arrow">→</div>
+  <div class="box proved"><h3>The engine matches</h3>A model of its loop accepts bytes exactly when they encode a value of the type.<br><span class="tag">Proved</span></div><div class="arrow">→</div>
+  <div class="box next"><h3>The program matches</h3>Rattle carries the proof down to x86-64 machine code.<br><span class="tag">Next</span></div>
+</div></div>
+
+<h2>The index on a real transaction</h2>
+<p>This is mainnet transaction <span class="m">3EuBbyGL…jGg9U</span>: 522 bytes, 4 inputs, 2 commands. The strip shows its bytes to scale. The 12 slots below are the whole index, 96 bytes. Pick a slot to see where it points.</p>
+<div class="strip" id="strip" aria-hidden="true"></div>
+<div class="pin" id="pin" aria-hidden="true"></div>
+<div class="tape" id="tape"></div>
+<p class="say" id="say" aria-live="polite"></p>
+
+<h2>Where the memory goes, and how each rule saves it</h2>
+<div class="scroll"><table>
+<tr><th>Rule</th><th>How it works</th><th>What I measured</th></tr>
+<tr><td>Borrow, never copy</td><td>Fields stay in the input. The caller supplies the frames and the tape, so the core can't run out of heap.</td><td class="n">0 heap allocations per transaction. Mysten's SDK makes 35.6.</td></tr>
+<tr><td>Note an offset only if it can't be worked out</td><td>Fixed fields and simple lists need no slot. Lists of small items get one slot for every 16.</td><td class="n">Largest tape 2,808 bytes, down from 4,184 with a slot for every item.</td></tr>
+<tr><td>Reuse the frame for the last field</td><td>When nothing is left to return to, nothing is saved. A type nested 500 deep this way needs no stack.</td><td class="n">5 frames at most, down from 13, and 22% less time per transaction.</td></tr>
+<tr><td>Check room once for a run of fields</td><td>An object reference (ID, version, digest) is one 73-byte run: one room check and one byte compared.</td><td class="n">At most 0.28 steps per input byte.</td></tr>
+<tr><td>Refuse forged lengths first</td><td>Count × smallest item must fit in the bytes that are left. This runs before any tape is reserved.</td><td class="n">A 5-byte input claiming 2 billion items is refused at once.</td></tr>
+<tr><td>Hash the input itself</td><td>One value has one encoding, so the bytes received are the bytes to hash.</td><td class="n">Matched the on-chain digest for 1,500 of 1,500.</td></tr>
+<tr><td>Let the proof replace the checks</td><td>Rattle's proof-only fields vanish from the program, so the view can skip bounds checks safely.</td><td>Not measured yet. It needs the Rattle build.</td></tr>
+</table></div>
+
+<h2>Speed so far</h2>
+<p>Average per transaction over 1,500 recent mainnet transactions, on an M4 Pro. Shorter is better.</p>
+<div class="bars" id="bars"></div>
+<p class="note" style="margin-top:18px">This isn't a like-for-like race. The SDK builds full objects and also checks that names are valid. This core checks the BCS rules and builds an index. The numbers come from the plain Rust prototype, not from Rattle.</p>
+
+<h2>What backs it today</h2>
+<div class="scroll"><table>
+<tr><th>Claim</th><th>Evidence</th><th>Status</th></tr>
+<tr><td>Every value has one valid encoding</td><td>For every BCS type, nested and recursive ones too, up to the depth limit. No axioms, and a second program checks every finished proof again.</td><td><span class="tag proved">Proved</span></td></tr>
+<tr><td>The written rules are the real BCS</td><td>The proof checker itself decoded 26,046 inputs, 1,500 of them real transactions. Every verdict was as expected.</td><td><span class="tag tested">Tested</span></td></tr>
+<tr><td>The core agrees with the official <code>bcs</code> crate</td><td>Over 500,000 damaged transactions, about 100,000 of them still valid. No disagreements.</td><td><span class="tag tested">Tested</span></td></tr>
+<tr><td>The reader gives the right fields</td><td>Mysten's own object is rebuilt from what the reader says, and must equal what the SDK decodes: 1,500 real transactions, 4,000 random ones of every kind, and 96,000 damaged ones.</td><td><span class="tag tested">Tested</span></td></tr>
+<tr><td>The tests can catch bugs</td><td>Two scripts break the Rust in 30 ways, and the rules, the model and the table checker in 32. All 62 are noticed. The first tests missed a few, so I added tests for those.</td><td><span class="tag tested">Tested</span></td></tr>
+<tr><td>The engine accepts exactly the valid bytes</td><td>For every input, on the real table for Sui transactions. This is about a model of the engine's loop, without the index.</td><td><span class="tag proved">Proved</span></td></tr>
+<tr><td>The model is the Rust code</td><td>Same verdict on 5,721 inputs. On all 2,236 valid ones, both stop at the same turn of the loop.</td><td><span class="tag tested">Tested</span></td></tr>
+<tr><td>The compiled program is correct</td><td>Nothing yet beyond the tests above. This needs the port to Rattle.</td><td><span class="tag next">Next</span></td></tr>
+</table></div>
+
+<h2>Build order</h2>
+<ol class="steps">
+  <li><span><span class="tag tested">Done</span></span><span><strong>1. Memory prototype in Rust</strong></span><span>Agrees with the official crate on real and damaged input</span></li>
+  <li><span><span class="tag proved">Done</span></span><span><strong>2. All BCS types in the spec</strong><br>Runs on this Mac</span><span>Both theorems hold for every type, with no axioms</span></li>
+  <li><span><span class="tag proved">Done</span></span><span><strong>3. Prove the engine matches the spec</strong><br>Runs on this Mac</span><span>For any input, the model of the engine says yes exactly to valid encodings</span></li>
+  <li><span><span class="tag tested">Done</span></span><span><strong>4. Reader and command line</strong><br><span class="m">sui-read</span> shows what a transaction says</span><span>Every field agrees with Mysten's SDK</span></li>
+  <li><span><span class="tag next">Next</span></span><span><strong>5. Move the core to Rattle</strong><br>Needs an x86-64 Linux machine</span><span>Done when it builds with proofs on, and the program is tied to the model</span></li>
+  <li><span><span class="tag next">Next</span></span><span><strong>6. Prove the index and the reader</strong></span><span>Done when each field is proved to be the one in the decoded value</span></li>
+</ol>
+
+<h2>Weak spots</h2>
+<div class="scroll"><table>
+<tr><th>Risk</th><th>What it means</th><th>Plan</th></tr>
+<tr><td>A hostile transaction can inflate the tape</td><td>By design, one-byte nested types cost 8 tape bytes each, so the worst case is about 8 times the input.</td><td>The caller sets a hard cap, and going over it is an error. Then try sparse slots here too.</td></tr>
+<tr><td>The type list isn't all of Sui's rules</td><td>Digest lengths, valid names and a non-empty list of proposers are extra rules in Sui's code.</td><td>Digest lengths are done. For user transactions, the tests found only names and an empty list of proposers left. The node's own checks aren't compared yet.</td></tr>
+<tr><td>Calling it from Sui's Rust node</td><td>Rattle's final theorem doesn't cover a program that other languages call into.</td><td>Use it first as a separate checker that looks for disagreements.</td></tr>
+<tr><td>Rattle is a research preview</td><td>Anthropic says it has known holes. It also vouches for AnTT's results only on x86-64 Linux, and these ran on a Mac.</td><td>Re-check every proof on Linux, and claim no more than that.</td></tr>
+</table></div>
+
+</main>
+<script>
+const total=522, $=id=>document.getElementById(id);
+const segs=[[0,3,'t','',''],[3,46,'a','input 0','43 B'],[46,89,'a','input 1','43 B'],[89,107,'a','in 2','18'],[107,150,'a','input 3','43 B'],[150,151,'t','',''],[151,229,'b','command 0','generate_proof'],[229,383,'b','command 1','cancel_order'],[383,415,'c','sender','32 B'],[415,464,'c','gas','49 B'],[464,522,'d','expiration','58 B']];
+$('strip').innerHTML=segs.map(([s,e,c,n,m])=>`<div class="seg ${c}" style="flex:0 0 ${(e-s)/total*100}%;${e-s<4?'padding:0':''}">${n}<span>${m}</span></div>`).join('');
+const slots=[[383,'after kind','Everything before byte 383 varies in size, so its end is noted. The sender starts here, and the fields after it follow from fixed sizes.'],
+[150,'after inputs','The inputs end at byte 150, where the list of commands begins.'],
+[107,'input 3','Slots are stored last item first, so the list needs no separate counter.'],[89,'input 2','A plain 16-byte value: tag, length, then the data.'],[46,'input 1','A shared object: 43 bytes.'],[3,'input 0','The first input. The three bytes before it are two tags and the count.'],
+[229,'command 1','The call to pool::cancel_order, 154 bytes, found without reading command 0.'],[151,'command 0','The call to balance_manager::generate_proof_as_owner, 78 bytes.'],
+[225,'cmd 0 args','Where the arguments of command 0 start, after its type arguments. It has none.'],[367,'cmd 1 args','Where the arguments of command 1 start, after its two type arguments. The arguments need no slots: there are fewer than 16.'],
+[323,'cmd 1 type 1','The second coin type in the call.'],[281,'cmd 1 type 0','The first coin type in the call.']];
+$('tape').innerHTML=slots.map(([o,n],i)=>`<button class="slot" type="button" data-i="${i}"><b>${o}</b><small>${n}</small></button>`).join('');
+function pick(i){const [o,n,t]=slots[i];document.querySelectorAll('.slot').forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+  const x=o/total*100;$('pin').innerHTML=`<i style="left:${x}%"></i><em style="left:clamp(24px,${x}%,calc(100% - 24px));top:12px">${o}</em>`;$('say').textContent=t}
+$('tape').addEventListener('click',e=>{const b=e.target.closest('.slot');if(b)pick(+b.dataset.i)});
+$('tape').addEventListener('pointerover',e=>{const b=e.target.closest('.slot');if(b)pick(+b.dataset.i)});
+pick(6);
+const bars=[['Read the transaction',[['This core',369,1],["Mysten's SDK",1296,0]]],['Read it and compute its digest',[['This core',1020,1],["Mysten's SDK",2530,0]]]];
+$('bars').innerHTML=bars.map(([h,r])=>`<div><h3>${h}</h3>${r.map(([n,v,u])=>`<div class="row"><span>${n}</span><div class="track"><div class="fill ${u?'us':''}" style="width:${v/2530*80}%"></div>${v.toLocaleString('en')} ns</div></div>`).join('')}</div>`).join('');
+</script>
+</body></html>
