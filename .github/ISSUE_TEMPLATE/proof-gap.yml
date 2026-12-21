@@ -1,0 +1,21 @@
+name: Gap in a proof
+description: A theorem doesn't say what the README or docs/proof.md claims it says.
+labels: [proof]
+body:
+  - type: input
+    id: theorem
+    attributes:
+      label: Theorem and file
+      placeholder: sui_engine_right in spec/src/Lib.antt
+    validations:
+      required: true
+  - type: textarea
+    id: gap
+    attributes:
+      label: What is claimed, and what is proved
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: An input or a case it misses, if you have one

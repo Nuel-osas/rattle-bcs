@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security flaw privately
+    url: https://github.com/Nuel-osas/rattle-bcs/security/advisories/new
+    about: For input that the decoder reads differently from Sui, where that could matter.
+  - name: A problem in AnTT itself
+    url: https://github.com/anthropics/rattle/issues
+    about: The proof checker belongs to Anthropic's Rattle project.

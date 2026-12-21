@@ -1,4 +1,11 @@
-# A Sui transaction decoder, with a machine-checked proof
+# rattle-bcs
+
+[![check](https://github.com/Nuel-osas/rattle-bcs/actions/workflows/check.yml/badge.svg)](https://github.com/Nuel-osas/rattle-bcs/actions/workflows/check.yml)
+[![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![rust: 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
+[![proofs: AnTT, no axioms](https://img.shields.io/badge/proofs-AnTT%2C%20no%20axioms-brightgreen.svg)](docs/proof.md)
+
+**A Sui transaction decoder, with a machine-checked proof.**
 
 Every Sui transaction arrives as bytes, in a format called BCS. If two programs read the same bytes differently, a wallet can show one thing and the chain can do another. Tests only cover the inputs that someone tried.
 
@@ -6,7 +13,7 @@ This decoder reads a transaction in one pass, with no heap, no recursion and no 
 
 > An experiment, as of 2026-12-21. The proof is about a model of the engine. The Rust is tested against that model, not proved, and none of it is compiled with Rattle yet. Don't use it to protect anything.
 
-## Try it
+## Quick start
 
 ```sh
 cargo run --release -p sui-read < cli/example.txt
@@ -26,7 +33,16 @@ Commands
   1  call 0xbca0…1fe8::pool::cancel_order<0x356a…4f59::wal::WAL, 0xdba3…00e7::usdc::USDC>(input 1, input 0, result 0, input 2, input 3)
 ```
 
-The library, `bcs-sui`, gives any field in place:
+## Usage
+
+The crates aren't on crates.io yet. Add the library, `bcs-sui`, from this repository:
+
+```toml
+[dependencies]
+bcs-sui = { git = "https://github.com/Nuel-osas/rattle-bcs", tag = "v0.1.0" }
+```
+
+It gives any field in place, with no heap and no `std`:
 
 ```rust
 let (mut stack, mut tape) = ([bcs_sui::Frame::default(); 64], [0; 1024]);
@@ -43,7 +59,7 @@ if let bcs_sui::Kind::Programmable(p) = tx.kind() {
 
 [docs/architecture.html](docs/architecture.html) has the memory design, the measurements and the weak spots. Open it from a clone, since GitHub shows only its source.
 
-## What stands behind it
+## Verification
 
 | Claim | How it is known |
 |---|---|
@@ -58,7 +74,9 @@ if let bcs_sui::Kind::Programmable(p) = tx.kind() {
 
 [docs/proof.md](docs/proof.md) has the exact statements, what they leave out, and what to read to judge them.
 
-## Check it yourself
+## Reproducing the checks
+
+You need git, Python 3 and Rust. `rust-toolchain.toml` pins the Rust version, and rustup installs it on first use. The proofs need AnTT, built from Rattle at the commit that CI uses:
 
 ```sh
 git clone --filter=blob:none --no-checkout https://github.com/anthropics/rattle toolchain/rattle
@@ -67,16 +85,16 @@ git clone --filter=blob:none --no-checkout https://github.com/anthropics/rattle 
 ./check.sh quick    # format, lints, tests and proofs
 ```
 
-The proofs check on a Mac too, but AnTT's authors vouch for its verdicts on x86-64 Linux only.
+The proofs check on a Mac too, but AnTT's authors vouch for its verdicts on x86-64 Linux only. [CI](.github/workflows/check.yml) runs `./check.sh` there on every push and pull request.
 
-## What is missing
+## Limitations
 
 - The proof is about a model. Porting `core/` to Rattle would make it about the program, and needs an x86-64 Linux machine for hours.
 - The index and the reader are tested, not proved.
 - Transactions that validators make, such as a change of epoch, are checked in full but read only as raw bytes.
 - Sui's node checks more than the format, such as names and limits on size. None of that is here.
 
-## Layout
+## Repository layout
 
 | Folder | Contents |
 |---|---|
@@ -86,8 +104,13 @@ The proofs check on a Mac too, but AnTT's authors vouch for its verdicts on x86-
 | `schema/` | Turns Sui's published type list into the table, and refuses what it can't express |
 | `spec/` | The rules and the engine's model in AnTT, and the proofs |
 | `lab/` | Every comparison and experiment |
+| `docs/` | The proof's statements, and the page on the architecture with its picture |
 | `toolchain/` | Not tracked: Rattle at `3237c1496`, for AnTT |
 
-## Licence
+## Contributing
+
+Wrong verdicts, misread fields and gaps in the proofs are the most useful reports. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the rules, and [SECURITY.md](SECURITY.md) says how to report a flaw privately. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
 
 Apache-2.0, as Sui and Rattle are. See [LICENSE](LICENSE).

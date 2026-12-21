@@ -23,3 +23,16 @@ jobs:
           cargo build --release -p antt -p antt-core
       - name: Check everything
         run: ./check.sh
+
+  oldest-rust:
+    # The published crates promise the rust-version in Cargo.toml. Build and test them with exactly that.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the published crates with the oldest Rust they promise
+        run: |
+          v=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          echo "rust-version: $v"
+          rustup toolchain install "$v" --profile minimal
+          cargo +"$v" test --locked -p bcs-core -p bcs-schema -p bcs-sui -p sui-read
