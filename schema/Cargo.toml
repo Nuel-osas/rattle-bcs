@@ -1,0 +1,11 @@
+[package]
+name = "bcs-schema"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Compiles a serde-reflection registry, such as Sui's own type list, into the words that bcs-core runs."
+
+[dependencies]
+bcs-core = { path = "../core" }
+serde-reflection = "0.5.2"
+serde_yaml = "0.8"
