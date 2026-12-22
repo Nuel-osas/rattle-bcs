@@ -37,6 +37,7 @@ What the proofs can't say is that these rules are the real BCS. For that:
 - **The verdict**: on real and damaged transactions, the engine agrees with the official `bcs` crate every time. Each run makes over 500,000 damaged ones, and about 100,000 of those are still valid.
 - **The reader**: Mysten's own `Transaction` object is rebuilt from what the reader says, and has to equal the one that the SDK decodes: 1,500 real transactions, 4,000 random ones that use every kind of input, command and expiration, and 96,000 damaged ones.
 - **What the SDK refuses and this accepts** is only names that aren't Move names and an empty list of proposers. The type list allows both.
+- **The schema compiler**: 60,000 random types, some of which contain themselves, each with valid and damaged input. The compiled table and the official crate always agree. The reference can't judge maps whose keys are compound types, or count depth in tuple structs, so the test leaves those out.
 - **Digests**: all 1,500 match the chain.
 - **Cost**: the worst input tried takes 3 turns of the loop and 8 bytes of index per byte. That is a measurement, not a proof.
 
@@ -45,11 +46,13 @@ What the proofs can't say is that these rules are the real BCS. For that:
 Every rule is broken on purpose, one at a time, and something has to notice.
 
 - `lab/break_the_spec.py` breaks the spec, the model and the checker of tables in 32 ways. 30 are caught by a proof or an example, and two, on which characters text may hold, by the inputs.
-- `lab/break_the_code.py` breaks the Rust in 30 ways, 16 in the engine and 14 in the reader. All are caught by `cargo test`.
+- `lab/break_the_code.py` breaks the Rust in 36 ways, 16 in the engine, 14 in the reader and 6 in the schema compiler. All are caught by `cargo test`.
 
 These found real gaps. The first tests let through a bool of 2, an enum tag one past the end and a digest of the wrong length. Later, four breaks in the engine were caught only by the long comparison and not by `cargo test`, because a test didn't ask why the SDK refused an input.
 
 Writing the engine's proof found a bug that over 500,000 damaged transactions had not. An empty list enters no container, but the engine counted the depth of its elements, so it refused some valid input nested about 500 deep. `an_empty_list_costs_no_depth` in `lab/tests/edges.rs` fails on the old engine.
+
+The random types were added later, and found that the schema compiler wrote a wrong table for a list of a type that holds an empty array of itself. Reading the compiler again found two more: an exact length of 128 bytes or over, and elements of 16 MB or over. None of them can happen in Sui's types, and the table for a Sui transaction didn't change.
 
 ## Data
 
