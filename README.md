@@ -67,8 +67,9 @@ if let bcs_sui::Kind::Programmable(p) = tx.kind() {
 | The engine accepts exactly the valid bytes, on the real table for Sui transactions | Proved, for a model of its loop |
 | The model is the Rust code | Tested: same verdict on 5,721 inputs, and the same number of steps on all 2,236 valid ones |
 | The engine agrees with the official `bcs` crate | Tested: no disagreement on over 500,000 damaged transactions |
+| The table means the same as the type | Proved for the Sui table. Tested for others: no disagreement with the `bcs` crate on 60,000 random types |
 | The reader gives the right fields | Tested: Mysten's own object, rebuilt from the reader, equals what the SDK decodes |
-| The checks can fail | Tested: 62 planted mistakes, all noticed |
+| The checks can fail | Tested: 68 planted mistakes, all noticed |
 
 **The proof found a bug that the tests had missed.** An empty list enters no container, but the engine counted the depth of its elements, so it refused some valid input nested about 500 deep. Over 500,000 damaged transactions hadn't shown it.
 

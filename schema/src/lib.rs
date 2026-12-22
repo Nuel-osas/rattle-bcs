@@ -1,6 +1,6 @@
 //! Registry in, flat schema out. Anything this can't express exactly is an error, never a guess.
 use bcs_core::op;
-use serde_reflection::{ContainerFormat, Format, Named, Registry, VariantFormat};
+use serde_reflection::{ContainerFormat, Format, FormatHolder, Named, Registry, VariantFormat};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -9,7 +9,8 @@ pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone)]
 pub struct Exact {
     pub name: &'static str,
-    /// Encoded as a length-prefixed byte string that always has this length.
+    /// Encoded as a length-prefixed byte string that always has this length: 127 at most, so that the length is one
+    /// byte. The registry has to call the type a byte string.
     pub bytes: u8,
 }
 
@@ -54,7 +55,7 @@ struct Compiler<'a> {
 
 fn names(f: &ContainerFormat) -> Vec<String> {
     let mut out = vec![];
-    let _ = serde_reflection::FormatHolder::visit(f, &mut |f| {
+    let _ = f.visit(&mut |f| {
         if let Format::TypeName(n) = f {
             out.push(n.clone())
         }
@@ -267,6 +268,9 @@ impl Compiler<'_> {
             let marked: Vec<usize> = (0..b.items.len().saturating_sub(1))
                 .filter(|&i| self.heavy(&b.items[i].0))
                 .collect();
+            if b.depth > 0xffff || marked.len() > 0xffff {
+                return Err("a block is too deep or has too many lists".into());
+            }
             out.push(b.depth << 16 | marked.len() as u32);
             for (i, (k, d)) in b.items.iter().enumerate() {
                 let body = |out: &mut Vec<u32>, patches: &mut Vec<(usize, usize)>, id| {
@@ -280,7 +284,12 @@ impl Compiler<'_> {
                         run(&mut out, op::VRUN, *n, c)?;
                         out.insert(at + 1, d + deep);
                     }
-                    Kind::Blob(n, deep) => out.extend([op::BLOB | (*n as u32) << 8, d + deep]),
+                    Kind::Blob(n, deep) => {
+                        if *n > 0xff_ffff {
+                            return Err("an element of a vector is too long".into());
+                        }
+                        out.extend([op::BLOB | (*n as u32) << 8, d + deep])
+                    }
                     Kind::Str => out.push(op::STR),
                     Kind::Key => out.push(op::KEY),
                     Kind::Vec(e) | Kind::Map(e) => {
@@ -347,10 +356,30 @@ pub fn layout(
     root: &str,
     exact: &[Exact],
 ) -> Result<(Vec<u32>, BTreeMap<String, u32>)> {
+    for e in exact {
+        match reg.get(e.name) {
+            Some(ContainerFormat::NewTypeStruct(f)) if **f == Format::Bytes => {}
+            _ => return Err(format!("{} isn't a byte string in the registry", e.name)),
+        }
+        if e.bytes > 127 {
+            return Err(format!("{} is too long for an exact length", e.name));
+        }
+    }
+    // An array of no elements takes no bytes, whatever it is of. Left in, it could make a type look recursive, and
+    // `min` relies on every value of a recursive type taking a byte.
+    let mut reg = reg.clone();
+    for f in reg.values_mut() {
+        let _ = f.visit_mut(&mut |f| {
+            if matches!(f, Format::TupleArray { size: 0, .. }) {
+                *f = Format::Unit
+            }
+            Ok(())
+        });
+    }
     let mut c = Compiler {
-        reg,
+        reg: &reg,
         exact,
-        recursive: recursive(reg),
+        recursive: recursive(&reg),
         blocks: vec![],
         named: HashMap::new(),
     };
