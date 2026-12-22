@@ -4,10 +4,14 @@ use bcs_sui::{
     Argument, Arguments, Command, Error, Expiration, Frame, Hex, Input, Kind, Name, ObjectRef,
     Source, Transaction, Validity,
 };
-use std::{fmt::Write, io::Read, process::ExitCode};
+use std::{
+    fmt::Write as _,
+    io::{self, Read as _, Write as _},
+    process::ExitCode,
+};
 
 fn main() -> ExitCode {
-    let text = match std::env::args().nth(1) {
+    let mut text = match std::env::args().nth(1) {
         Some(a) if a == "-h" || a == "--help" => {
             println!("sui-read <transaction in base64>, or the same on standard input");
             return ExitCode::SUCCESS;
@@ -15,13 +19,15 @@ fn main() -> ExitCode {
         Some(a) => a,
         None => {
             let mut s = String::new();
-            if let Err(e) = std::io::stdin().read_to_string(&mut s) {
+            if let Err(e) = io::stdin().read_to_string(&mut s) {
                 return fail(format!("can't read the input: {e}"));
             }
             s
         }
     };
-    let bytes = match STANDARD.decode(text.trim()) {
+    // `base64` breaks its lines on Linux, and so do mail and chat.
+    text.retain(|c| !c.is_ascii_whitespace());
+    let bytes = match STANDARD.decode(&text) {
         Ok(b) => b,
         Err(e) => return fail(format!("not base64: {e}")),
     };
@@ -30,8 +36,13 @@ fn main() -> ExitCode {
     loop {
         match bcs_sui::read(&bytes, &mut stack, &mut vec![0; words]) {
             Ok(tx) => {
-                print!("{}", describe(&tx));
-                return ExitCode::SUCCESS;
+                return match io::stdout().write_all(describe(&tx).as_bytes()) {
+                    // A reader such as `head` may stop early.
+                    Err(e) if e.kind() != io::ErrorKind::BrokenPipe => {
+                        fail(format!("can't write the output: {e}"))
+                    }
+                    _ => ExitCode::SUCCESS,
+                };
             }
             // A slot takes two words, and most need a byte of their own in the input.
             Err(Error::Tape) if words < 16 * bytes.len() => words *= 2,

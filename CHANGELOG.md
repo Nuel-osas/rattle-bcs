@@ -2,6 +2,13 @@
 
 Notable changes to the crates and the proofs. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `sui-read` reads base64 that was broken into lines, as `base64` writes it on Linux.
+- `sui-read` no longer panics when what reads its output stops early, as `head` does.
+
 ## [0.1.0] - 2026-12-21
 
 The first version.

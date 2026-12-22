@@ -1,0 +1,16 @@
+Transaction  3EuBbyGLNQ86LDCq7Q2aRZAQBsq4MQKkiccW86LjGg9U
+To sign      0xe7a2165812d16bd54e73fc5eedb75f959e9779834c0b44e010c73fc3d62d9b56
+Sender       0xffd4f043057226453aeba59732d41c6093516f54823ebc3a16d17f8a77d2f0ad
+Gas          up to 0.01 SUI, at 100 MIST per unit
+Gas paid by  the sender
+Valid        epoch 1348 to 1349, on chain 4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S, nonce 2555780934
+
+Inputs
+  0  shared object 0x47dcbbc8561fe3d52198336855f0983878152a12524749e054357ac2e3573d58 since version 389887099, can change
+  1  shared object 0x56a1c985c1f1123181d6b881714793689321ba24301b3585eec427436eb1c76d since version 414947427, can change
+  2  value 0x6f2231feffffffff924d000000000000
+  3  shared object 0x0000000000000000000000000000000000000000000000000000000000000006 since version 1, read only
+
+Commands
+  0  call 0xbca0cefe720330e7bb4f2283438b68de6a0e656688db4ac90d61e71fe6151fe8::balance_manager::generate_proof_as_owner(input 0)
+  1  call 0xbca0cefe720330e7bb4f2283438b68de6a0e656688db4ac90d61e71fe6151fe8::pool::cancel_order<0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL, 0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC>(input 1, input 0, result 0, input 2, input 3)
