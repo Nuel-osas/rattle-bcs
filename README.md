@@ -39,7 +39,7 @@ The crates aren't on crates.io yet. Add the library, `bcs-sui`, from this reposi
 
 ```toml
 [dependencies]
-bcs-sui = { git = "https://github.com/Nuel-osas/rattle-bcs", tag = "v0.1.0" }
+bcs-sui = { git = "https://github.com/Nuel-osas/rattle-bcs", tag = "v0.1.1" }
 ```
 
 It gives any field in place, with no heap and no `std`:
