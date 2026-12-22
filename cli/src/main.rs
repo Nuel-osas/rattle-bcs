@@ -46,7 +46,7 @@ fn main() -> ExitCode {
             }
             // A slot takes two words, and most need a byte of their own in the input.
             Err(Error::Tape) if words < 16 * bytes.len() => words *= 2,
-            Err(e) => return fail(format!("not a Sui transaction: {}", reason(e))),
+            Err(e) => return fail(format!("not a Sui transaction: {e}")),
         }
     }
 }
@@ -54,23 +54,6 @@ fn main() -> ExitCode {
 fn fail(why: String) -> ExitCode {
     eprintln!("{why}");
     ExitCode::FAILURE
-}
-
-fn reason(e: Error) -> &'static str {
-    match e {
-        Error::Eof => "it ends too early",
-        Error::Remaining => "bytes are left over after it",
-        Error::Bool => "a bool is neither 0 nor 1",
-        Error::Option => "an option is neither 0 nor 1",
-        Error::Utf8 => "a name isn't valid text",
-        Error::Uleb => "a length or tag isn't in its shortest form",
-        Error::Length => "a length is over the limit",
-        Error::Variant => "an unknown variant",
-        Error::Constant => "a digest isn't 32 bytes long",
-        Error::Map => "a map's keys are out of order",
-        Error::Depth => "it is nested too deep",
-        Error::Tape | Error::Stack => "it needs more memory than this tool allows",
-    }
 }
 
 fn digest(id: &[u8; 32]) -> String {

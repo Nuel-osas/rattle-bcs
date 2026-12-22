@@ -60,8 +60,8 @@ fn a_reader_that_stops_early_is_no_error() {
 fn what_is_not_a_transaction_fails_and_says_why() {
     for (input, why) in [
         ("%", "not base64"),
-        ("", "it ends too early"),
-        ("AAAA", "it ends too early"),
+        ("", "the input ends too early"),
+        ("AAAA", "the input ends too early"),
         ("//////8=", "a length or tag isn't in its shortest form"),
     ] {
         let out = run(input);

@@ -4,6 +4,10 @@ Notable changes to the crates and the proofs. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- `bcs_core::Error` says in words what is wrong, and implements `core::error::Error`, so `?` works with it.
+
 ### Fixed
 
 - `sui-read` reads base64 that was broken into lines, as `base64` writes it on Linux.
