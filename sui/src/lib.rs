@@ -2,7 +2,7 @@
 //! comes straight from the input, with no copy and no heap.
 //!
 //! ```
-//! fn show(bytes: &[u8]) -> Result<(), bcs_sui::Error> {
+//! fn show(bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 //!     let (mut stack, mut tape) = ([bcs_sui::Frame::default(); 64], [0; 1024]);
 //!     let tx = bcs_sui::read(bytes, &mut stack, &mut tape)?;
 //!     println!("{} pays at most {}", bcs_sui::Hex(tx.gas().owner), tx.gas().budget);
@@ -12,7 +12,7 @@
 //!     }
 //!     Ok(())
 //! }
-//! assert_eq!(show(&[]), Err(bcs_sui::Error::Eof));
+//! assert_eq!(show(&[]).unwrap_err().to_string(), "the input ends too early");
 //! ```
 //!
 //! The answer is about the format only. A name can still be one that Move doesn't allow, and nothing here looks at

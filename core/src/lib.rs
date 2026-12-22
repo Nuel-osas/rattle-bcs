@@ -63,6 +63,27 @@ pub enum Error {
     Stack,
 }
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        f.write_str(match self {
+            Error::Eof => "the input ends too early",
+            Error::Remaining => "bytes are left over after the value",
+            Error::Bool => "a bool is neither 0 nor 1",
+            Error::Option => "an option is neither 0 nor 1",
+            Error::Utf8 => "a text isn't valid UTF-8",
+            Error::Uleb => "a length or tag isn't in its shortest form, or is over 32 bits",
+            Error::Length => "a length is over the limit",
+            Error::Variant => "an unknown variant",
+            Error::Constant => "a fixed byte is wrong, such as the length of a digest",
+            Error::Map => "a map's keys are out of order, or one is there twice",
+            Error::Depth => "the value is nested too deep",
+            Error::Tape => "the caller's tape is too small",
+            Error::Stack => "the caller's stack is too small",
+        })
+    }
+}
+impl core::error::Error for Error {}
+
 /// 16 bytes: four to a cache line.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -140,6 +161,9 @@ fn constants(run: &[u8], checks: &[u32]) -> Result<(), Error> {
 }
 
 /// Accepts `b` exactly when it is the encoding of a value of the schema's type.
+///
+/// The schema has to be a table that `bcs-schema` wrote, or one that the checker in `spec/src/Fits.antt` accepts. It
+/// is trusted: any other words may panic, or give a wrong answer. The input isn't trusted, and may be anything.
 pub fn validate(
     schema: &[u32],
     root: u32,

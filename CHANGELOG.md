@@ -2,6 +2,12 @@
 
 Notable changes to the crates and the proofs. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `bcs_core::Error` says in words what is wrong, and implements `core::error::Error`, so `?` works with it.
+
 ## [0.1.0] - 2026-12-21
 
 The first version.
