@@ -8,7 +8,7 @@ permissions:
   contents: read
 # A newer push to a pull request makes the older run pointless. Runs on main all finish.
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   everything:
