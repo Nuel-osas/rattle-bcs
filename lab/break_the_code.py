@@ -1,4 +1,4 @@
-"""Break the engine and the reader on purpose, one line at a time, and say which tests notice.
+"""Break the engine, the reader and the schema compiler on purpose, one line at a time, and say which tests notice.
 Words after the command choose the breaks whose name holds them all."""
 import subprocess, shutil, sys, os, re, queue
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +35,12 @@ M=[
 ("reader: frozen address and its authority swapped","sui","seized_from: c.array(), seize_auth: c.array()","seize_auth: c.array(), seized_from: c.array()"),
 ("reader: a received object called owned","sui","_ => Input::Receiving(c.object())","_ => Input::Owned(c.object())"),
 ("reader: a system transaction runs on","sui","&self.b[2..self.tape[0] as usize]","&self.b[2..]"),
+("schema: an exact length of two bytes","schema","if e.bytes > 127 {","if false {"),
+("schema: an exact length for any type","schema","_ => return Err(format!(\"{} isn't a byte string in the registry\", e.name)),","_ => {}"),
+("schema: an element too long for its word","schema","if *n > 0xff_ffff {","if false {"),
+("schema: an empty array of itself","schema","if matches!(f, Format::TupleArray { size: 0, .. }) {","if false {"),
+("schema: checks of merged fields not moved","schema","(o + *len, k, v)","(o, k, v)"),
+("schema: the least size of an enum too big","schema","Kind::Enum(ids) => 1 + ids","Kind::Enum(ids) => 2 + ids"),
 ]
 WORKERS=4
 # Quicker to build; the checks are the same.
@@ -46,7 +52,7 @@ def run(d,m):
     if a:
         new,n=re.subn(r"\s*".join(map(re.escape,a.split())),lambda _:b,s) # however the lines are broken
         assert n==1,(name,n); open(p,"w").write(new)
-    r=subprocess.run(["cargo","test","--release","-q","--no-fail-fast","-p","bcs-lab","--test","edges","--test","reader"],cwd=d,env=E,capture_output=True,text=True); o=r.stdout+r.stderr
+    r=subprocess.run(["cargo","test","--release","-q","--no-fail-fast","-p","bcs-lab","--test","edges","--test","reader","--test","schema"],cwd=d,env=E,capture_output=True,text=True); o=r.stdout+r.stderr
     open(p,"w").write(s)
     if "could not compile" in o: return f"{name}: the broken code doesn't compile\n{o[-2000:]}",False
     tests=sorted(set(re.findall(r"^    (\w+)$",o,re.M))); ok=bool(tests)==bool(a) and (r.returncode!=0)==bool(a)

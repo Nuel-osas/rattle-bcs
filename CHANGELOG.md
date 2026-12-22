@@ -8,6 +8,11 @@ Notable changes to the crates and the proofs. The format follows [Keep a Changel
 
 - `sui-read` reads base64 that was broken into lines, as `base64` writes it on Linux.
 - `sui-read` no longer panics when what reads its output stops early, as `head` does.
+- `bcs-schema` wrote a table that accepted wrong bytes for an exact length of 128 or over, and for a vector whose elements take 16 MB or more. It now refuses both.
+- `bcs-schema` wrote a table that refused valid lists of a type that holds an empty array of itself.
+- `bcs-schema` ignored an exact length for a type that the registry doesn't have, and trusted one for a type that isn't a byte string. Both are now errors.
+
+The table for Sui transactions is unchanged.
 
 ## [0.1.0] - 2026-12-21
 
