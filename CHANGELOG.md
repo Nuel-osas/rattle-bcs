@@ -2,7 +2,7 @@
 
 Notable changes to the crates and the proofs. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.1] - 2026-12-22
 
 ### Added
 
@@ -32,4 +32,5 @@ The first version.
 - `lab/`: comparisons with the official `bcs` crate and Mysten's SDK on 1,500 mainnet transactions and damaged copies of them, and 62 planted mistakes that the checks have to notice.
 - CI on x86-64 Linux that runs every check, and tests the published crates with Rust 1.88.
 
+[0.1.1]: https://github.com/Nuel-osas/rattle-bcs/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Nuel-osas/rattle-bcs/releases/tag/v0.1.0

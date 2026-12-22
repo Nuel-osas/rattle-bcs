@@ -38,11 +38,11 @@ dependencies = [
 
 [[package]]
 name = "bcs-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "bcs-lab"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bcs",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "bcs-schema"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bcs-core",
  "serde-reflection",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "bcs-sui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bcs-core",
  "blake2",
@@ -489,7 +489,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sui-read"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bcs-sui",
